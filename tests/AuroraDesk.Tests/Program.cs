@@ -16,6 +16,17 @@ void AssertTrue(bool cond, string name)
 
 Console.WriteLine("=== AuroraDesk.Core Automated Tests ===");
 
+var installedVersion = ReleaseVersion.Parse("1.2.0")!;
+var ignoredVersion = ReleaseVersion.Parse("v1.3.0")!;
+var nextVersion = ReleaseVersion.Parse("v1.10.0")!;
+AssertTrue(ReleaseVersion.Parse("v1.2") == installedVersion && ReleaseVersion.Parse("1.2.0.0") == installedVersion &&
+    !ReleaseVersion.ShouldOffer(installedVersion, installedVersion, null), "Updates treat equivalent numeric versions as the same version");
+AssertTrue(!ReleaseVersion.ShouldOffer(ignoredVersion, installedVersion, "1.3.0") &&
+    !ReleaseVersion.ShouldOffer(ReleaseVersion.Parse("1.2.1")!, installedVersion, "1.3.0") &&
+    ReleaseVersion.ShouldOffer(nextVersion, installedVersion, "1.3.0"), "Updates suppress ignored and older versions but offer the next numerical version");
+AssertTrue(ReleaseVersion.Parse("nightly") == null && ReleaseVersion.PackageName(nextVersion) == "AuroraDesk_Portable_v1.10.0.zip",
+    "Updates ignore non-version tags and determine the exact release asset name");
+
 // 1. PinyinHelper Tests
 AssertTrue(PinyinHelper.GetInitials("微信") == "wx", "Pinyin initials: 微信 -> wx");
 AssertTrue(PinyinHelper.GetInitials("燕云十六声") == "yysls", "Pinyin initials: 燕云十六声 -> yysls");

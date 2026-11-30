@@ -25,7 +25,7 @@
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Border x:Name="BtnUp" Style="{StaticResource GlassCardBtn}" Width="28" Height="28" Margin="0,0,5,0"
-                            MouseLeftButtonUp="BtnUp_Click" ToolTip="返回上一级目录">
+                            MouseLeftButtonUp="BtnUp_Click" ToolTip="返回上一级目录（Alt+↑）">
                         <TextBlock Text="↑" Foreground="#CBD5E1" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <Border Style="{StaticResource GlassCardBtn}" Height="28" Padding="9,0" Margin="0,0,5,0"
@@ -51,14 +51,47 @@
             </Border>
 
             <!-- Smooth Scroll List -->
-            <ScrollViewer x:Name="ItemsScrollViewer" Grid.Row="2" Margin="0,4,0,4" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="ItemsPanel"/>
-            </ScrollViewer>
+            <Grid Grid.Row="2" Margin="0,4,0,4">
+                <ListBox x:Name="ItemList" Background="Transparent" BorderThickness="0" Padding="0"
+                         SelectionMode="Extended" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         KeyboardNavigation.TabNavigation="Once" AutomationProperties.Name="收纳盒文件"
+                         MouseDoubleClick="ItemList_MouseDoubleClick" SelectionChanged="ItemList_SelectionChanged">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Content.Tag.DisplayName, RelativeSource={RelativeSource Self}}"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Grid Background="Transparent">
+                                            <ContentPresenter/>
+                                            <Border x:Name="SelectionMark" BorderThickness="1" CornerRadius="11" Margin="0,0,0,5"
+                                                    IsHitTestVisible="False" Visibility="Collapsed"/>
+                                        </Grid>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="SelectionMark" Property="Visibility" Value="Visible"/>
+                                                <Setter TargetName="SelectionMark" Property="Background" Value="#32A78BFA"/>
+                                                <Setter TargetName="SelectionMark" Property="BorderBrush" Value="#FFC4B5FD"/>
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="SelectionMark" Property="Visibility" Value="Visible"/>
+                                                <Setter TargetName="SelectionMark" Property="BorderBrush" Value="#FFEDE9FE"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+                <TextBlock x:Name="EmptyHint" Foreground="#D0CBD5E1" FontSize="11.5" FontFamily="Microsoft YaHei UI"
+                           HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,40,0,0" IsHitTestVisible="False"/>
+            </Grid>
 
             <!-- Bottom Hint -->
-            <TextBlock x:Name="FooterHint" Grid.Row="3" Text="单击启动 · 拖到右侧卡片换分类 · 右键管理"
-                       Foreground="#88CBD5E1" FontSize="10" FontFamily="Microsoft YaHei UI"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <TextBlock x:Name="FooterHint" Grid.Row="3" Text="双击打开 · Ctrl+V 粘贴到此处"
+                       Foreground="#D0CBD5E1" FontSize="10" FontFamily="Microsoft YaHei UI"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
         </Grid>
     </Border>
 </Window>

@@ -1,5 +1,11 @@
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
+$appProject = Join-Path $root "src\AuroraDesk.App\AuroraDesk.App.csproj"
+$projectXml = [xml](Get-Content -Raw -LiteralPath $appProject)
+$version = [string]($projectXml.SelectSingleNode('/Project/PropertyGroup/Version').'#text')
+if ($version -notmatch '^\d+\.\d+\.\d+$' -or ([version]$version).ToString() -cne $version) {
+    throw 'AuroraDesk Version must be in canonical major.minor.patch format.'
+}
 $outDir = Join-Path $root "publish\AuroraDesk"
 $stageRoot = Join-Path $root ("publish\Stage_" + [guid]::NewGuid().ToString("N"))
 $stageDir = Join-Path $stageRoot "AuroraDesk"
@@ -12,7 +18,7 @@ if ($LASTEXITCODE -ne 0) { throw "AuroraDesk.Tests failed ($LASTEXITCODE)." }
 
 Write-Host "`n=== 2. Publishing Self-Contained Portable AuroraDesk.exe ===" -ForegroundColor Cyan
 & (Join-Path $root "src\AuroraDesk.TaskbarTap\build_tap.ps1")
-dotnet publish (Join-Path $root "src\AuroraDesk.App\AuroraDesk.App.csproj") `
+dotnet publish $appProject `
     -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
     --artifacts-path (Join-Path $stageRoot "artifacts") `
@@ -33,7 +39,7 @@ try {
 $exe = Get-Item (Join-Path $outDir "AuroraDesk.exe")
 Write-Host ("Published portable single-file executable: {0} ({1} MB)" -f $exe.FullName, [math]::Round($exe.Length / 1MB, 2)) -ForegroundColor Green
 
-$zipOut = Join-Path $root "publish\AuroraDesk_Portable_v1.0.zip"
+$zipOut = Join-Path $root "publish\AuroraDesk_Portable_v$version.zip"
 if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
 Compress-Archive -Path $stageDir -DestinationPath $zipOut -CompressionLevel Optimal
 $resolvedStage = (Resolve-Path -LiteralPath $stageRoot).ProviderPath

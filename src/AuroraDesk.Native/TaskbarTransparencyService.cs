@@ -25,6 +25,13 @@ public enum TaskbarVisualMode
 /// </summary>
 public sealed class TaskbarTransparencyService : IDisposable
 {
+    private readonly string _tapDllPath;
+
+    public TaskbarTransparencyService(string? tapDllPath = null)
+    {
+        _tapDllPath = tapDllPath ?? Path.Combine(AppContext.BaseDirectory, "AuroraDesk.TaskbarTap.dll");
+    }
+
     // {7A4E2F19-8C3B-4D6A-9E12-5B7F8C9D0E31}
     private static readonly Guid ClsidAuroraTaskbarTap = new("7a4e2f19-8c3b-4d6a-9e12-5b7f8c9d0e31");
     private const uint TapMagic = 0x41555241u; // 'AURA'
@@ -320,7 +327,7 @@ public sealed class TaskbarTransparencyService : IDisposable
     private void StartTapAttachLocked(uint explorerPid, int generation)
     {
         _nextAttachMs = Environment.TickCount64 + TapRetryMs;
-        string tapDllPath = Path.Combine(AppContext.BaseDirectory, "AuroraDesk.TaskbarTap.dll");
+        string tapDllPath = _tapDllPath;
         if (!File.Exists(tapDllPath)) return;
         _attachInProgress = true;
 

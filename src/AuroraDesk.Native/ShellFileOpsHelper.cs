@@ -46,6 +46,7 @@ public static class ShellFileOpsHelper
     private const ushort FOF_ALLOWUNDO = 0x0040;
     private const ushort FOF_NOCONFIRMATION = 0x0010;
     private const ushort FOF_SILENT = 0x0004;
+    private const ushort FOF_WANTNUKEWARNING = 0x4000;
 
     private const uint SEE_MASK_INVOKEIDLIST = 0x0000000C;
     private const int SW_SHOW = 5;
@@ -125,13 +126,15 @@ public static class ShellFileOpsHelper
     /// <summary>
     /// Safely moves a file or directory to the Windows Recycle Bin (undoable).
     /// </summary>
-    public static bool MoveToRecycleBin(string path)
+    public static bool MoveToRecycleBin(string[] paths, IntPtr ownerHwnd)
     {
+        if (paths.Length == 0) return false;
         var op = new SHFILEOPSTRUCT
         {
+            hwnd = ownerHwnd,
             wFunc = FO_DELETE,
-            pFrom = path + "\0\0",
-            fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
+            pFrom = string.Join('\0', paths) + "\0\0",
+            fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_WANTNUKEWARNING
         };
         int res = SHFileOperation(ref op);
         return res == 0 && !op.fAnyOperationsAborted;

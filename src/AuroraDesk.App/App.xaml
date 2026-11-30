@@ -59,6 +59,8 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                                <TextBlock x:Name="ShortcutHint" Grid.Column="1" Text="{TemplateBinding InputGestureText}"
+                                           Margin="14,0,0,0" Foreground="#CBD5E1" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="SubArrow" Grid.Column="1" Text="›" Margin="12,0,0,0" Foreground="#94A3B8"
                                            VerticalAlignment="Center" Visibility="Collapsed"/>
                                 <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Right" HorizontalOffset="4"
@@ -70,6 +72,9 @@
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="InputGestureText" Value="">
+                                <Setter TargetName="ShortcutHint" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
                             <Trigger Property="HasItems" Value="True">
                                 <Setter TargetName="SubArrow" Property="Visibility" Value="Visible"/>
                             </Trigger>
@@ -78,6 +83,7 @@
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="#6694A3B8"/>
+                                <Setter TargetName="ShortcutHint" Property="Opacity" Value="0.5"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

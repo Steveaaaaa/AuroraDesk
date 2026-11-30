@@ -1,8 +1,11 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Forms;
 using System.Windows.Media.Animation;
@@ -27,6 +30,7 @@ public partial class App : System.Windows.Application
     private NotifyIcon? _trayIcon;
     private GlobalHotkeyHelper? _hotkey;
     private TaskbarTransparencyService? _taskbarService;
+    private readonly CancellationTokenSource _appLifetime = new();
 
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr hIcon);
@@ -65,6 +69,12 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        if (UpdateInstaller.TryApply(e.Args))
+        {
+            Shutdown();
+            return;
+        }
 
         _instanceMutex = new Mutex(true, "AuroraDesk_SingleInstance_Mutex", out _ownsInstanceMutex);
         if (!_ownsInstanceMutex)
@@ -120,11 +130,31 @@ public partial class App : System.Windows.Application
 
         _controller.ApplyAutostart(_controller.Config.AutoStart);
         _controller.UpdateDesktopWatcher();
-        _taskbarService = new TaskbarTransparencyService();
+        _taskbarService = new TaskbarTransparencyService(GitHubUpdateService.InstalledTaskbarComponent);
         ApplyTaskbarTransparency();
         _controller.ConfigChanged += ApplyTaskbarTransparency;
         _controller.ConfigChanged += ApplyWidgetVisibility;
         SetupTrayIcon();
+        UpdateInstaller.SignalReadyAndCleanUp(e.Args);
+        _ = CheckForUpdateAsync();
+    }
+
+    private async Task CheckForUpdateAsync()
+    {
+        if (_controller == null) return;
+        GitHubRelease? release;
+        try
+        {
+            release = await GitHubUpdateService.CheckAsync(_controller.Config.IgnoredUpdateVersion, _appLifetime.Token);
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or
+                                     System.IO.IOException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException)
+        {
+            return;
+        }
+
+        if (release == null || _appLifetime.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
+        new UpdateWindow(release, _controller.ConfigService) { Owner = _settings ?? (Window?)_rightHub }.ShowDialog();
     }
 
     private void ApplyWidgetVisibility()
@@ -245,6 +275,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _appLifetime.Cancel();
         _taskbarService?.Dispose();
         _hotkey?.Dispose();
         if (_trayIcon != null)

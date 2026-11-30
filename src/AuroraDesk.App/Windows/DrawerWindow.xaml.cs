@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shell;
@@ -12,11 +13,17 @@ using AuroraDesk.App.Helpers;
 using AuroraDesk.Core.Helpers;
 using AuroraDesk.Core.Services;
 using AuroraDesk.Native;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using ListBox = System.Windows.Controls.ListBox;
+using ListBoxItem = System.Windows.Controls.ListBoxItem;
+using MessageBox = System.Windows.MessageBox;
 
 namespace AuroraDesk.App.Windows;
 
 public partial class DrawerWindow : Window
 {
+    private sealed record DrawerEntry(string Path, string DisplayName, bool IsDesktopItem);
+
     private readonly AppController _controller;
     private readonly OutsideClickMonitor _outsideClicks;
     private string _openedFolder = "";
@@ -24,8 +31,10 @@ public partial class DrawerWindow : Window
     private string _currentTitle = "";
     private readonly Stack<(string Folder, string Title, bool IsDesktopFolder)> _navigation = new();
     private bool _isDesktopFolder;
+    private Border? _pressedRow;
     private System.Windows.Point _dragStartPoint;
     private bool _isDragging;
+    private bool _refreshingList;
     private int _visibilityVersion;
     private bool _closing;
     private double _dockOffset;
@@ -59,12 +68,9 @@ public partial class DrawerWindow : Window
         {
             DwmBlurHelper.EnableDesktopGlass(this, 18);
         };
-        PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key != Key.Escape) return;
-            e.Handled = true;
-            CloseAnimated();
-        };
+        PreviewKeyDown += DrawerWindow_PreviewKeyDown;
+        PreviewMouseLeftButtonDown += (_, _) => _pressedRow = null;
+        PreviewMouseLeftButtonUp += (_, _) => _pressedRow = null;
 
         Drop += DrawerWindow_Drop;
         DragOver += (_, e) =>
@@ -142,6 +148,7 @@ public partial class DrawerWindow : Window
             }
             Activate();
         }
+        ItemList.Focus();
     }
 
     private void QueueOutsideClose()
@@ -209,9 +216,11 @@ public partial class DrawerWindow : Window
 
     private void PopulateList(bool scrollToTop = false)
     {
-        ItemsPanel.Children.Clear();
         if (string.IsNullOrEmpty(_currentFolder)) return;
 
+        var selection = scrollToTop ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : SelectedEntries().Select(entry => entry.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool restoreFocus = ItemList.IsKeyboardFocusWithin;
         string filter = FilterBox.Text.Trim();
         var desktopEntries = _controller.DesktopCategories.GetEntries(_currentFolder);
         var entries = ReadFolderEntries()
@@ -230,35 +239,34 @@ public partial class DrawerWindow : Window
                 return true;
             });
 
-        int shown = 0;
-        foreach (var path in _controller.UsageStats.SortDrawerEntries(entries))
+        _refreshingList = true;
+        try
         {
-            string displayName = UsageStatsService.CleanDisplayName(path);
-            if (!string.IsNullOrEmpty(filter) && PinyinHelper.MatchScore(filter, displayName) == 0) continue;
-
-            shown++;
-            ItemsPanel.Children.Add(CreateItemRow(path, displayName, _isDesktopFolder || desktopEntries.Contains(path, StringComparer.OrdinalIgnoreCase)));
-        }
-
-        if (shown == 0)
-        {
-            ItemsPanel.Children.Add(new TextBlock
+            ItemList.Items.Clear();
+            foreach (var path in _controller.UsageStats.SortDrawerEntries(entries))
             {
-                Text = !string.IsNullOrEmpty(filter) ? "没有匹配的项目" : _controller.Config.KeepDesktopFilesInPlace
-                    ? "此分类暂无文件" : "此分类暂无文件（可直接拖拽文件进来）",
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 203, 213, 225)),
-                FontSize = 11.5,
-                FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                Margin = new Thickness(0, 40, 0, 0)
-            });
+                string displayName = UsageStatsService.CleanDisplayName(path);
+                if (!string.IsNullOrEmpty(filter) && PinyinHelper.MatchScore(filter, displayName) == 0) continue;
+
+                bool isDesktopItem = _isDesktopFolder || desktopEntries.Contains(path, StringComparer.OrdinalIgnoreCase);
+                var entry = new DrawerEntry(path, displayName, isDesktopItem);
+                var row = CreateItemRow(entry);
+                ItemList.Items.Add(row);
+                if (selection.Contains(path)) ItemList.SelectedItems.Add(row);
+            }
         }
+        finally { _refreshingList = false; }
+
+        EmptyHint.Visibility = ItemList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyHint.Text = !string.IsNullOrEmpty(filter) ? "没有匹配的项目" : _controller.Config.KeepDesktopFilesInPlace
+            ? "此文件夹暂无文件" : "此文件夹暂无文件，可粘贴或拖入";
 
         bool canGoUp = !_currentFolder.TrimEnd('\\').Equals(_controller.Config.DesktopHubPath.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
             && Path.GetDirectoryName(_currentFolder.TrimEnd('\\'))?.Equals(_controller.Config.DesktopHubPath.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) == false;
         BtnUp.Visibility = _navigation.Count > 0 || (!_isDesktopFolder && canGoUp) ? Visibility.Visible : Visibility.Collapsed;
-        FooterHint.Text = _controller.Config.KeepDesktopFilesInPlace ? "单击打开 · 右键查看文件位置" : "单击启动 · 拖到右侧卡片换分类 · 右键管理";
-        if (scrollToTop) ItemsScrollViewer.ScrollToTop();
+        UpdateSelectionHint();
+        if (scrollToTop && ItemList.Items.Count > 0) ItemList.ScrollIntoView(ItemList.Items[0]);
+        if (restoreFocus && IsActive) ItemList.Focus();
     }
 
     private string[] ReadFolderEntries()
@@ -269,13 +277,15 @@ public partial class DrawerWindow : Window
         catch (UnauthorizedAccessException) { return []; }
     }
 
-    private Border CreateItemRow(string path, string displayName, bool isDesktopItem)
+    private Border CreateItemRow(DrawerEntry entry)
     {
+        var (path, displayName, isDesktopItem) = entry;
         string? png = ShellIconHelper.GetOrCacheIconPng(path, _controller.IconCacheDir);
         var bmp = ShellIconHelper.LoadCachedPng(png) ?? ShellIconHelper.ExtractIcon(path, 48);
 
         var row = new Border
         {
+            Tag = entry,
             Style = (Style)FindResource("GlassCardBtn"),
             Height = 46,
             Margin = new Thickness(0, 0, 0, 5),
@@ -328,13 +338,15 @@ public partial class DrawerWindow : Window
 
         row.PreviewMouseLeftButtonDown += (_, e) =>
         {
+            _pressedRow = row;
             _dragStartPoint = e.GetPosition(null);
             _isDragging = false;
         };
 
         row.PreviewMouseMove += (_, e) =>
         {
-            if (_controller.Config.KeepDesktopFilesInPlace || e.LeftButton != MouseButtonState.Pressed || _isDragging) return;
+            if (_pressedRow != row || _controller.Config.KeepDesktopFilesInPlace || e.LeftButton != MouseButtonState.Pressed
+                || Keyboard.Modifiers != ModifierKeys.None || _isDragging) return;
             var pos = e.GetPosition(null);
             if (Math.Abs(pos.X - _dragStartPoint.X) > SystemParameters.MinimumHorizontalDragDistance ||
                 Math.Abs(pos.Y - _dragStartPoint.Y) > SystemParameters.MinimumVerticalDragDistance)
@@ -356,6 +368,7 @@ public partial class DrawerWindow : Window
                 }
                 finally
                 {
+                    _pressedRow = null;
                     row.GiveFeedback -= OnFeedback;
                     row.Opacity = 1.0;
                     preview.Close();
@@ -368,15 +381,90 @@ public partial class DrawerWindow : Window
             }
         };
 
-        row.MouseLeftButtonUp += (_, e) =>
-        {
-            if (_isDragging) return;
-            e.Handled = true;
-            OpenItem(path, displayName, isDesktopItem);
-        };
-
-        row.ContextMenu = BuildRowContextMenu(path, isDesktopItem);
+        row.ContextMenu = BuildRowContextMenu(entry);
         return row;
+    }
+
+    private DrawerEntry[] SelectedEntries() => ItemList.SelectedItems.OfType<Border>()
+        .Select(row => (DrawerEntry)row.Tag).ToArray();
+
+    private void ItemList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_refreshingList) UpdateSelectionHint();
+    }
+
+    private void UpdateSelectionHint()
+    {
+        FooterHint.Text = ItemList.SelectedItems.Count > 1 ? $"已选 {ItemList.SelectedItems.Count} 项 · Ctrl+C 复制"
+            : _controller.Config.KeepDesktopFilesInPlace ? "双击打开 · Ctrl+C 复制"
+            : "双击打开 · Ctrl+V 粘贴到此处";
+    }
+
+    private void ItemList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || Keyboard.Modifiers != ModifierKeys.None || _isDragging
+            || e.OriginalSource is not DependencyObject origin
+            || ItemsControl.ContainerFromElement(ItemList, origin) is not ListBoxItem { Content: Border { Tag: DrawerEntry entry } }) return;
+
+        e.Handled = true;
+        OpenItem(entry.Path, entry.DisplayName, entry.IsDesktopItem);
+    }
+
+    private void DrawerWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_closing) return;
+        var modifiers = Keyboard.Modifiers;
+        if (modifiers == ModifierKeys.None && e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CloseAnimated();
+            return;
+        }
+
+        if (FilterBox.IsKeyboardFocusWithin) return;
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        Action? action = (modifiers, key) switch
+        {
+            (ModifierKeys.Control, Key.A) => ItemList.SelectAll,
+            (ModifierKeys.Control, Key.C) => () => CopyEntries(SelectedEntries(), isCut: false),
+            (ModifierKeys.Control, Key.X) => () => CopyEntries(SelectedEntries(), isCut: true),
+            (ModifierKeys.Control, Key.V) => PasteIntoCurrentFolder,
+            (ModifierKeys.None, Key.F2) => () => WithSelectedEntry(entry => RenameEntry(entry.Path), requireManaged: true),
+            (ModifierKeys.None, Key.Delete) => () => DeleteEntriesToRecycleBin(SelectedEntries()),
+            (ModifierKeys.None, Key.Enter) => () => WithSelectedEntry(entry => OpenItem(entry.Path, entry.DisplayName, entry.IsDesktopItem)),
+            (ModifierKeys.Alt, Key.Enter) => () => WithSelectedEntry(entry => ShellFileOpsHelper.ShowProperties(entry.Path)),
+            (ModifierKeys.Alt, Key.Up) or (ModifierKeys.None, Key.Back) => GoUp,
+            _ => null
+        };
+        if (action == null) return;
+        e.Handled = true;
+        if (!e.IsRepeat) action();
+    }
+
+    private void WithSelectedEntry(Action<DrawerEntry> action, bool requireManaged = false)
+    {
+        if (ItemList.SelectedItems.Count != 1 || ItemList.SelectedItem is not Border { Tag: DrawerEntry entry }) return;
+        if (!requireManaged || !entry.IsDesktopItem) action(entry);
+    }
+
+    private void PasteIntoCurrentFolder()
+    {
+        FooterHint.Text = ClipboardFileOperations.PasteInto(_currentFolder, _controller);
+        if (IsActive) ItemList.Focus();
+    }
+
+    private void CopyEntries(DrawerEntry[] entries, bool isCut)
+    {
+        if (entries.Length == 0) return;
+        if (isCut && (_controller.Config.KeepDesktopFilesInPlace || entries.Any(entry => entry.IsDesktopItem)))
+        {
+            FooterHint.Text = "此模式下不能剪切文件。";
+            return;
+        }
+
+        FooterHint.Text = ClipboardFileOperations.TryWrite(entries.Select(entry => entry.Path).ToArray(), isCut)
+            ? isCut ? $"已剪切 {entries.Length} 项，按 Ctrl+V 移动" : $"已复制 {entries.Length} 项"
+            : "无法写入剪贴板，请重试。";
     }
 
     private void OpenItem(string path, string displayName, bool isDesktopItem, bool asAdmin = false)
@@ -399,30 +487,44 @@ public partial class DrawerWindow : Window
         PopulateList(scrollToTop: true);
     }
 
-    private ContextMenu BuildRowContextMenu(string path, bool isDesktopItem)
+    private ContextMenu BuildRowContextMenu(DrawerEntry entry)
     {
+        var (path, displayName, isDesktopItem) = entry;
         var menu = new ContextMenu { Style = (Style)FindResource("DarkContextMenu") };
 
-        var miOpen = new MenuItem { Header = "🚀 打开" };
-        miOpen.Click += (_, _) => OpenItem(path, UsageStatsService.CleanDisplayName(path), isDesktopItem);
+        var miOpen = new MenuItem { Header = "🚀 打开", InputGestureText = "Enter" };
+        miOpen.Click += (_, _) => OpenItem(path, displayName, isDesktopItem);
         menu.Items.Add(miOpen);
 
         if (!Directory.Exists(path))
         {
             var miAdmin = new MenuItem { Header = "🛡 以管理员身份运行" };
-            miAdmin.Click += (_, _) => OpenItem(path, UsageStatsService.CleanDisplayName(path), isDesktopItem, asAdmin: true);
+            miAdmin.Click += (_, _) => OpenItem(path, displayName, isDesktopItem, asAdmin: true);
             menu.Items.Add(miAdmin);
         }
 
         menu.Items.Add(new Separator());
 
-        var miCopy = new MenuItem { Header = "📋 复制文件（可 Ctrl+V 粘贴）" };
-        miCopy.Click += (_, _) =>
+        DrawerEntry[] MenuSelection()
         {
-            var sc = new System.Collections.Specialized.StringCollection { path };
-            System.Windows.Clipboard.SetFileDropList(sc);
-        };
+            var selection = SelectedEntries();
+            return selection.Contains(entry) ? selection : [entry];
+        }
+
+        var miCopy = new MenuItem { Header = "复制", InputGestureText = "Ctrl+C" };
+        miCopy.Click += (_, _) => CopyEntries(MenuSelection(), isCut: false);
         menu.Items.Add(miCopy);
+
+        if (!_controller.Config.KeepDesktopFilesInPlace && !isDesktopItem)
+        {
+            var miCut = new MenuItem { Header = "剪切", InputGestureText = "Ctrl+X" };
+            miCut.Click += (_, _) => CopyEntries(MenuSelection(), isCut: true);
+            menu.Items.Add(miCut);
+
+            var miPaste = new MenuItem { Header = "粘贴到当前文件夹", InputGestureText = "Ctrl+V" };
+            miPaste.Click += (_, _) => PasteIntoCurrentFolder();
+            menu.Items.Add(miPaste);
+        }
 
         var miExplore = new MenuItem { Header = "📂 打开所在位置" };
         miExplore.Click += (_, _) => AppController.OpenInExplorer(path);
@@ -430,13 +532,13 @@ public partial class DrawerWindow : Window
 
         if (isDesktopItem)
         {
-            var properties = new MenuItem { Header = "属性" };
+            var properties = new MenuItem { Header = "属性", InputGestureText = "Alt+Enter" };
             properties.Click += (_, _) => ShellFileOpsHelper.ShowProperties(path);
             menu.Items.Add(properties);
             return menu;
         }
 
-        var miRename = new MenuItem { Header = "✏️ 重命名" };
+        var miRename = new MenuItem { Header = "✏️ 重命名", InputGestureText = "F2" };
         miRename.Click += (_, _) => RenameEntry(path);
         menu.Items.Add(miRename);
 
@@ -467,16 +569,17 @@ public partial class DrawerWindow : Window
 
         menu.Items.Add(new Separator());
 
-        var miProps = new MenuItem { Header = "ℹ 属性" };
+        var miProps = new MenuItem { Header = "ℹ 属性", InputGestureText = "Alt+Enter" };
         miProps.Click += (_, _) => ShellFileOpsHelper.ShowProperties(path);
         menu.Items.Add(miProps);
 
         var miDelete = new MenuItem
         {
             Header = "🗑 删除（移至回收站）",
+            InputGestureText = "Delete",
             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 165, 165))
         };
-        miDelete.Click += (_, _) => DeleteEntryToRecycleBin(path);
+        miDelete.Click += (_, _) => DeleteEntriesToRecycleBin(MenuSelection());
         menu.Items.Add(miDelete);
 
         return menu;
@@ -488,7 +591,11 @@ public partial class DrawerWindow : Window
         string ext = isDir ? "" : Path.GetExtension(path);
         string oldStem = isDir ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path);
 
-        var dlg = new CategoryEditDialog("重命名项目", oldStem, "", "#A78BFA", simpleRenameMode: true);
+        var dlg = new CategoryEditDialog("重命名项目", oldStem, "", "#A78BFA", simpleRenameMode: true)
+        {
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
         if (dlg.ShowDialog() != true) return;
 
         string newStem = dlg.CategoryTitle.Trim();
@@ -509,8 +616,15 @@ public partial class DrawerWindow : Window
             if (isDir) Directory.Move(path, newPath);
             else File.Move(path, newPath);
             _controller.UsageStats.UpdateItemPath(path, newPath);
-            _controller.NotifyConfigUpdated();
-            PopulateList();
+            if (isDir) _controller.UsageStats.UpdateFolderPrefix(path, newPath);
+            _controller.NotifyFilesChanged();
+            var renamedRow = ItemList.Items.OfType<Border>().FirstOrDefault(row => row.Tag is DrawerEntry entry
+                && string.Equals(entry.Path, newPath, StringComparison.OrdinalIgnoreCase));
+            if (renamedRow != null)
+            {
+                ItemList.SelectedItem = renamedRow;
+                ItemList.ScrollIntoView(renamedRow);
+            }
         }
         catch (Exception ex)
         {
@@ -518,23 +632,34 @@ public partial class DrawerWindow : Window
         }
     }
 
-    private void DeleteEntryToRecycleBin(string path)
+    private void DeleteEntriesToRecycleBin(DrawerEntry[] entries)
     {
-        string displayName = UsageStatsService.CleanDisplayName(path);
-        var res = System.Windows.MessageBox.Show(
-            $"确定将「{displayName}」移至系统回收站吗？\n（删除后仍可在回收站还原）",
+        if (entries.Length == 0) return;
+        if (entries.Any(entry => entry.IsDesktopItem))
+        {
+            FooterHint.Text = "选中的项目含有受保护的桌面原件。";
+            return;
+        }
+
+        string label = entries.Length == 1 ? $"「{entries[0].DisplayName}」" : $"选中的 {entries.Length} 项";
+        var res = MessageBox.Show(this,
+            $"确定将{label}移至系统回收站吗？",
             "确认删除",
             MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
         if (res != MessageBoxResult.Yes) return;
 
-        if (ShellFileOpsHelper.MoveToRecycleBin(path))
+        bool completed = ShellFileOpsHelper.MoveToRecycleBin(entries.Select(entry => entry.Path).ToArray(), new WindowInteropHelper(this).Handle);
+        foreach (var entry in entries)
         {
-            _controller.UsageStats.RemoveFromRecent(path);
-            _controller.UsageStats.ResetItemCount(path);
-            _controller.NotifyConfigUpdated();
-            PopulateList();
+            if (File.Exists(entry.Path) || Directory.Exists(entry.Path)) continue;
+            _controller.UsageStats.RemoveFromRecent(entry.Path);
+            _controller.UsageStats.ResetItemCount(entry.Path);
         }
+        _controller.NotifyFilesChanged();
+        FooterHint.Text = completed ? $"已移至回收站：{entries.Length} 项。" : "操作未完成，请检查文件是否仍在此处。";
+        if (IsActive) ItemList.Focus();
     }
 
     private void DrawerWindow_Drop(object sender, System.Windows.DragEventArgs e)
@@ -567,6 +692,11 @@ public partial class DrawerWindow : Window
     private void BtnUp_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        GoUp();
+    }
+
+    private void GoUp()
+    {
         if (_navigation.TryPop(out var previous))
         {
             (_currentFolder, _currentTitle, _isDesktopFolder) = previous;

@@ -26,6 +26,7 @@ public sealed class AppConfig
     public const double StorageOpacityCeiling = 0.88;
 
     public bool Initialized { get; set; }
+    public string? IgnoredUpdateVersion { get; set; }
     public string TemplateId { get; set; } = "1";
     public string DesktopHubPath { get; set; } = "";
     public double GlassOpacity { get; set; } = 0.38;

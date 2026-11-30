@@ -204,7 +204,10 @@ public partial class RightHubWindow : Window
         menu.Opened += (_, _) =>
         {
             if (_controller.Config.KeepDesktopFilesInPlace) return;
-            var (files, isCut) = ReadClipboardFileDrop();
+            string[] files;
+            bool isCut;
+            try { (files, isCut) = ClipboardFileOperations.Read(); }
+            catch (ExternalException) { (files, isCut) = ([], false); }
             if (files.Length > 0)
             {
                 miPaste.Header = isCut
@@ -441,126 +444,9 @@ public partial class RightHubWindow : Window
         }
     }
 
-    private static (string[] Files, bool IsCut) ReadClipboardFileDrop()
-    {
-        try
-        {
-            if (!System.Windows.Clipboard.ContainsFileDropList()) return ([], false);
-            var list = System.Windows.Clipboard.GetFileDropList();
-            if (list == null || list.Count == 0) return ([], false);
-
-            var arr = new string[list.Count];
-            list.CopyTo(arr, 0);
-
-            bool isCut = false;
-            var data = System.Windows.Clipboard.GetDataObject();
-            if (data != null && data.GetData("Preferred DropEffect") is MemoryStream ms && ms.Length >= 4)
-            {
-                byte[] bytes = ms.ToArray();
-                int effect = BitConverter.ToInt32(bytes, 0);
-                // DROPEFFECT_MOVE = 2
-                isCut = (effect & 2) != 0;
-            }
-            return (arr, isCut);
-        }
-        catch
-        {
-            return ([], false);
-        }
-    }
-
     private void PasteClipboardFilesToCategory(string destFolder)
     {
-        if (_controller.Config.KeepDesktopFilesInPlace) return;
-        var (files, isCut) = ReadClipboardFileDrop();
-        if (files.Length == 0) return;
-
-        if (!Directory.Exists(destFolder)) Directory.CreateDirectory(destFolder);
-        bool changed = false;
-
-        foreach (var src in files)
-        {
-            try
-            {
-                if (!File.Exists(src) && !Directory.Exists(src)) continue;
-                string name = Path.GetFileName(src);
-                string dst = GetUniqueDestPath(destFolder, name, Directory.Exists(src));
-
-                if (Directory.Exists(src))
-                {
-                    if (isCut)
-                    {
-                        if (string.Equals(Path.GetPathRoot(src), Path.GetPathRoot(dst), StringComparison.OrdinalIgnoreCase))
-                        {
-                            Directory.Move(src, dst);
-                        }
-                        else
-                        {
-                            CopyDirectoryRecursive(src, dst);
-                            Directory.Delete(src, recursive: true);
-                        }
-                        _controller.UsageStats.UpdateItemPath(src, dst);
-                    }
-                    else
-                    {
-                        CopyDirectoryRecursive(src, dst);
-                    }
-                    changed = true;
-                }
-                else if (File.Exists(src))
-                {
-                    if (isCut)
-                    {
-                        File.Move(src, dst);
-                        _controller.UsageStats.UpdateItemPath(src, dst);
-                    }
-                    else
-                    {
-                        File.Copy(src, dst, overwrite: false);
-                    }
-                    changed = true;
-                }
-            }
-            catch { }
-        }
-
-        if (changed)
-        {
-            if (isCut)
-            {
-                try { System.Windows.Clipboard.Clear(); } catch { }
-            }
-            _controller.Search.RebuildIndex(_controller.Config);
-            BuildCategoryCards();
-        }
-    }
-
-    private static string GetUniqueDestPath(string destFolder, string name, bool isDir)
-    {
-        string dst = Path.Combine(destFolder, name);
-        if (!File.Exists(dst) && !Directory.Exists(dst)) return dst;
-
-        string stem = isDir ? name : Path.GetFileNameWithoutExtension(name);
-        string ext = isDir ? "" : Path.GetExtension(name);
-        for (int i = 2; i < 1000; i++)
-        {
-            string candidate = Path.Combine(destFolder, $"{stem} ({i}){ext}");
-            if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
-        }
-        return Path.Combine(destFolder, $"{stem}_{DateTime.Now:HHmmss}{ext}");
-    }
-
-    private static void CopyDirectoryRecursive(string srcDir, string dstDir)
-    {
-        Directory.CreateDirectory(dstDir);
-        foreach (string file in Directory.GetFiles(srcDir))
-        {
-            File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), overwrite: true);
-        }
-        foreach (string sub in Directory.GetDirectories(srcDir))
-        {
-            CopyDirectoryRecursive(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
-        }
+        SysStatusText.Text = ClipboardFileOperations.PasteInto(destFolder, _controller);
     }
 
     private void UpdateSystemStats()

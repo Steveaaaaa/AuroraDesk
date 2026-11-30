@@ -95,6 +95,12 @@ public sealed class AppController
         Search.RebuildIndex(Config, DesktopCategories);
     }
 
+    public void NotifyFilesChanged()
+    {
+        RefreshDesktopIndex();
+        DesktopItemsChanged?.Invoke();
+    }
+
     public void SaveStorageAppearance()
     {
         ConfigService.Save();
