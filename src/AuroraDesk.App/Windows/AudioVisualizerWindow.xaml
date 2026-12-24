@@ -1,0 +1,70 @@
+<Window x:Class="AuroraDesk.App.Windows.AudioVisualizerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="548" Height="152" Title="极光声波可视化"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False">
+    <Border x:Name="HoverFrame" Background="#01000000" CornerRadius="16" BorderBrush="Transparent" BorderThickness="0"
+            Padding="14,6" Cursor="Arrow"
+            MouseLeftButtonDown="Root_MouseLeftButtonDown"
+            MouseEnter="Root_MouseEnter" MouseLeave="Root_MouseLeave">
+        <Grid x:Name="ContentHost" Opacity="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="56"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Strictly centered Now Playing title + hover-centered media pill (never shifts off-center!) -->
+            <Grid Grid.Row="0" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,7">
+                <StackPanel x:Name="TrackTextPanel" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <StackPanel.Effect>
+                        <DropShadowEffect x:Name="TrackShadow" Color="#040610" BlurRadius="12" ShadowDepth="1.5" Direction="270" Opacity="0.95"/>
+                    </StackPanel.Effect>
+                    <TextBlock x:Name="TrackTitleText" Text="" MaxWidth="420"
+                               Foreground="#FFFFFF" FontSize="14" FontWeight="SemiBold"
+                               FontFamily="Microsoft YaHei UI" TextTrimming="CharacterEllipsis"
+                               TextAlignment="Center" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="TrackSubText" Text="" MaxWidth="400"
+                               Foreground="#DCE7FA" FontSize="10.5" FontWeight="Medium"
+                               FontFamily="Microsoft YaHei UI" TextTrimming="CharacterEllipsis"
+                               TextAlignment="Center" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                </StackPanel>
+
+                <!-- Centered hover-only controls overlay -->
+                <Border x:Name="MediaControlsPanel" Background="#CC121626" BorderBrush="#48FFFFFF" BorderThickness="1"
+                        CornerRadius="18" Padding="10,4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Opacity="0" IsHitTestVisible="False">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <Border Width="28" Height="28" CornerRadius="14" Background="Transparent"
+                                Cursor="Hand" Margin="0,0,6,0" MouseLeftButtonUp="BtnPrev_Click" ToolTip="上一曲">
+                            <TextBlock Text="&#xE892;" Style="{StaticResource FluentIconText}" Foreground="#F1F5F9" FontSize="11"/>
+                        </Border>
+                        <Border x:Name="PlayPauseBtn" Width="30" Height="30" CornerRadius="15" Background="#887C3AED" BorderBrush="#88C4B5FD" BorderThickness="1"
+                                Cursor="Hand" Margin="0,0,6,0" MouseLeftButtonUp="BtnPlayPause_Click" ToolTip="播放 / 暂停">
+                            <TextBlock Text="&#xE768;" Style="{StaticResource FluentIconText}" Foreground="#FFFFFF" FontSize="11.5"/>
+                        </Border>
+                        <Border Width="28" Height="28" CornerRadius="14" Background="Transparent"
+                                Cursor="Hand" MouseLeftButtonUp="BtnNext_Click" ToolTip="下一曲">
+                            <TextBlock Text="&#xE893;" Style="{StaticResource FluentIconText}" Foreground="#F1F5F9" FontSize="11"/>
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Frameless 48-bar Aurora Spectrum Canvas -->
+            <Grid Grid.Row="1">
+                <Canvas x:Name="SpectrumCanvas" Width="480" Height="76" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                        ClipToBounds="False"/>
+                <!-- Delicate center-fading light baseline -->
+                <Border x:Name="BaselineBar" Height="1" Width="480" HorizontalAlignment="Center" VerticalAlignment="Bottom" Opacity="0.52">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#00FFFFFF" Offset="0"/>
+                            <GradientStop Color="#99C4B5FD" Offset="0.5"/>
+                            <GradientStop Color="#00FFFFFF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

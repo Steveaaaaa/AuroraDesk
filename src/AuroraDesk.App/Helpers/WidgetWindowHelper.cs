@@ -16,7 +16,10 @@ public static class WidgetWindowHelper
         win.ShowInTaskbar = false;
         win.AllowsTransparency = true;
         win.Background = System.Windows.Media.Brushes.Transparent;
-        TextOptions.SetTextFormattingMode(win, TextFormattingMode.Display);
+        win.UseLayoutRounding = true;
+        win.SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(win, TextFormattingMode.Ideal);
+        TextOptions.SetTextRenderingMode(win, TextRenderingMode.Grayscale);
         RenderOptions.SetBitmapScalingMode(win, BitmapScalingMode.HighQuality);
 
         win.Left = savedPos.Left;
@@ -31,29 +34,35 @@ public static class WidgetWindowHelper
         win.Loaded += (_, _) =>
         {
             DwmBlurHelper.EnableDesktopGlass(win, 16);
+            ClampToWorkArea(win);
         };
 
-        win.MouseLeftButtonUp += (_, _) =>
-        {
-            SnapToEdges(win);
-            savedPos.Left = win.Left;
-            savedPos.Top = win.Top;
-            savedPos.HasCustomPosition = true;
-            onPositionSaved();
-        };
+        win.DpiChanged += (_, _) => ClampToWorkArea(win);
     }
 
-    public static void EnableDragMove(Window win, MouseButtonEventArgs e, WindowPos savedPos, Action onPositionSaved)
+    public static void EnableDragMove(
+        Window win,
+        MouseButtonEventArgs e,
+        WindowPos savedPos,
+        Action onPositionSaved,
+        bool isLocked = false)
     {
         if (e.ButtonState != MouseButtonState.Pressed) return;
+        if (isLocked && !Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) return;
+
+        double beforeLeft = win.Left;
+        double beforeTop = win.Top;
         try
         {
             win.DragMove();
-            SnapToEdges(win);
-            savedPos.Left = win.Left;
-            savedPos.Top = win.Top;
-            savedPos.HasCustomPosition = true;
-            onPositionSaved();
+            if (Math.Abs(win.Left - beforeLeft) > 0.5 || Math.Abs(win.Top - beforeTop) > 0.5)
+            {
+                SnapToEdges(win);
+                savedPos.Left = win.Left;
+                savedPos.Top = win.Top;
+                savedPos.HasCustomPosition = true;
+                onPositionSaved();
+            }
         }
         catch { }
     }
@@ -61,10 +70,15 @@ public static class WidgetWindowHelper
     public static void ClampToWorkArea(Window win)
     {
         var wa = SystemParameters.WorkArea;
+        if (wa.Width <= 0 || wa.Height <= 0) return;
+
+        double w = win.ActualWidth > 0 ? win.ActualWidth : (double.IsNaN(win.Width) ? 0 : win.Width);
+        double h = win.ActualHeight > 0 ? win.ActualHeight : (double.IsNaN(win.Height) ? 0 : win.Height);
+
         if (win.Left < wa.Left + 8) win.Left = wa.Left + 16;
         if (win.Top < wa.Top + 8) win.Top = wa.Top + 16;
-        if (win.Left + win.Width > wa.Right - 8) win.Left = Math.Max(wa.Left + 16, wa.Right - win.Width - 24);
-        if (win.Top + win.Height > wa.Bottom - 8) win.Top = Math.Max(wa.Top + 16, wa.Bottom - win.Height - 24);
+        if (w > 0 && win.Left + w > wa.Right - 8) win.Left = Math.Max(wa.Left + 12, wa.Right - w - 16);
+        if (h > 0 && win.Top + h > wa.Bottom - 8) win.Top = Math.Max(wa.Top + 12, wa.Bottom - h - 14);
     }
 
     private static void SnapToEdges(Window win)

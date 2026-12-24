@@ -48,22 +48,99 @@ public static class ShortcutResolver
         void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
     }
 
+    public sealed record ShortcutInfo(
+        string TargetPath,
+        string Description,
+        string Arguments,
+        string WorkingDirectory,
+        string IconLocation);
+
     public static (string TargetPath, string Description) ResolveLnk(string lnkPath)
     {
+        var info = ResolveLnkDetailed(lnkPath);
+        return (info.TargetPath, info.Description);
+    }
+
+    public static ShortcutInfo ResolveLnkDetailed(string lnkPath)
+    {
+        object? comLink = null;
         try
         {
-            var link = (IShellLinkW)new ShellLink();
+            comLink = new ShellLink();
+            var link = (IShellLinkW)comLink;
             ((IPersistFile)link).Load(lnkPath, 0);
             var sbPath = new StringBuilder(520);
             var sbDesc = new StringBuilder(520);
+            var sbArgs = new StringBuilder(520);
+            var sbWorkDir = new StringBuilder(520);
+            var sbIcon = new StringBuilder(520);
             link.GetPath(sbPath, sbPath.Capacity, IntPtr.Zero, 0);
             link.GetDescription(sbDesc, sbDesc.Capacity);
-            Marshal.ReleaseComObject(link);
-            return (sbPath.ToString(), sbDesc.ToString());
+            link.GetArguments(sbArgs, sbArgs.Capacity);
+            link.GetWorkingDirectory(sbWorkDir, sbWorkDir.Capacity);
+            link.GetIconLocation(sbIcon, sbIcon.Capacity, out _);
+            return new ShortcutInfo(
+                sbPath.ToString(),
+                sbDesc.ToString(),
+                sbArgs.ToString(),
+                sbWorkDir.ToString(),
+                sbIcon.ToString());
         }
         catch
         {
-            return ("", "");
+            return new ShortcutInfo("", "", "", "", "");
         }
+        finally
+        {
+            if (comLink != null && Marshal.IsComObject(comLink))
+            {
+                try { Marshal.ReleaseComObject(comLink); } catch { }
+            }
+        }
+    }
+
+    public sealed record PeMetadata(string CompanyName, string ProductName, string FileDescription);
+
+    public static PeMetadata ReadPeMetadata(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return new PeMetadata("", "", "");
+        try
+        {
+            string trimmed = path.Trim().Trim('"');
+            if (!System.IO.File.Exists(trimmed)) return new PeMetadata("", "", "");
+            string ext = System.IO.Path.GetExtension(trimmed);
+            if (!string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase))
+                return new PeMetadata("", "", "");
+
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(trimmed);
+            return new PeMetadata(
+                info.CompanyName?.Trim() ?? "",
+                info.ProductName?.Trim() ?? "",
+                info.FileDescription?.Trim() ?? "");
+        }
+        catch
+        {
+            return new PeMetadata("", "", "");
+        }
+    }
+
+    public static (string Url, string IconFile) ResolveUrlShortcut(string urlPath)
+    {
+        string url = "";
+        string icon = "";
+        try
+        {
+            foreach (string rawLine in System.IO.File.ReadLines(urlPath))
+            {
+                string line = rawLine.Trim();
+                if (line.StartsWith("URL=", StringComparison.OrdinalIgnoreCase))
+                    url = line[4..].Trim();
+                else if (line.StartsWith("IconFile=", StringComparison.OrdinalIgnoreCase))
+                    icon = line[9..].Trim();
+            }
+        }
+        catch { }
+        return (url, icon);
     }
 }

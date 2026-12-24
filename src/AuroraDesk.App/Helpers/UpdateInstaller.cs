@@ -13,7 +13,7 @@ namespace AuroraDesk.App.Helpers;
 internal static class UpdateInstaller
 {
     internal const string HelperName = "AuroraDesk.Update.exe";
-    internal const string StagePrefix = ".auroradesk-update-";
+    internal const string StagePrefix = "AuroraDesk_Update_";
     private const string ApplyArgument = "--apply-auroradesk-update";
     private const string CleanupArgument = "--cleanup-auroradesk-update";
     private const string BackupName = "AuroraDesk.previous.exe";
@@ -160,7 +160,7 @@ internal static class UpdateInstaller
 
     private static Process StartProcess(string path, string workingDirectory, params string[] arguments)
     {
-        var startInfo = new ProcessStartInfo(path) { WorkingDirectory = workingDirectory, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+        var startInfo = new ProcessStartInfo(path) { WorkingDirectory = workingDirectory, UseShellExecute = false };
         foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
         return Process.Start(startInfo) ?? throw new InvalidOperationException("无法启动 AuroraDesk。");
     }

@@ -53,6 +53,8 @@ public sealed class TaskbarTransparencyService : IDisposable
     private bool _enabled;
     private TaskbarVisualMode _mode = TaskbarVisualMode.Clear;
     private bool _darkOnMaximize = true;
+    private bool _useXamlTap = true;
+    private bool _adaptiveSampling;
     private float _lastSentFill = -1f;
     private float _lastSentStroke = -1f;
     private bool _hasSampledColor;
@@ -75,7 +77,7 @@ public sealed class TaskbarTransparencyService : IDisposable
         get { lock (_sync) return _pipe?.IsConnected == true; }
     }
 
-    public void Configure(bool enabled, string modeName, bool darkOnMaximize)
+    public void Configure(bool enabled, string modeName, bool darkOnMaximize, bool useXamlTap = true, bool adaptiveSampling = false)
     {
         var parsed = modeName?.Trim().ToLowerInvariant() switch
         {
@@ -86,10 +88,13 @@ public sealed class TaskbarTransparencyService : IDisposable
 
         lock (_sync)
         {
-            if (_disposed || (_enabled == enabled && _mode == parsed && _darkOnMaximize == darkOnMaximize)) return;
+            if (_disposed || (_enabled == enabled && _mode == parsed && _darkOnMaximize == darkOnMaximize &&
+                _useXamlTap == useXamlTap && _adaptiveSampling == adaptiveSampling)) return;
 
             _mode = parsed;
             _darkOnMaximize = darkOnMaximize;
+            _useXamlTap = useXamlTap;
+            _adaptiveSampling = adaptiveSampling;
             _enabled = enabled;
             _configRevision++;
 
@@ -104,6 +109,13 @@ public sealed class TaskbarTransparencyService : IDisposable
                 return;
             }
 
+            if (!_useXamlTap)
+            {
+                _generation++;
+                DetachTapLocked(restoreNative: true);
+            }
+
+            _hasSampledColor = false;
             _inFastAnimation = false;
             _lastAppliedAccent = (AccentState)(-1);
             _timer ??= new Timer(_ => Tick(), null, Timeout.Infinite, Timeout.Infinite);
@@ -135,6 +147,7 @@ public sealed class TaskbarTransparencyService : IDisposable
         long now = Environment.TickCount64;
         TaskbarVisualMode mode;
         bool darkOnMax;
+        bool adaptiveSampling;
         int revision;
         lock (_sync)
         {
@@ -151,7 +164,8 @@ public sealed class TaskbarTransparencyService : IDisposable
                 _primaryTaskbar = primaryTaskbar;
                 _lastAppliedAccent = (AccentState)(-1);
             }
-            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621) &&
+            if (_useXamlTap &&
+                OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621) &&
                 !_attachInProgress && _pipe == null && now >= _nextAttachMs)
             {
                 StartTapAttachLocked(explorerPid, _generation);
@@ -159,6 +173,7 @@ public sealed class TaskbarTransparencyService : IDisposable
 
             mode = _mode;
             darkOnMax = _darkOnMaximize;
+            adaptiveSampling = _adaptiveSampling;
             revision = _configRevision;
         }
 
@@ -187,79 +202,91 @@ public sealed class TaskbarTransparencyService : IDisposable
 
         if (isMaximized)
         {
-            bool windowSettled = (now - _foregroundChangedMs) >= 240;
-            bool sampleDue = !_hasSampledColor
-                ? windowSettled
-                : (windowSettled && (now - _lastSampleTickMs >= 900 || _lastSampleTickMs < _foregroundChangedMs));
-
-            if (sampleDue)
+            if (!adaptiveSampling)
             {
-                _lastSampleTickMs = now;
-                if (TrySampleStripAboveTaskbar(primaryTaskbar, out byte sr, out byte sg, out byte sb))
-                {
-                    double lum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-                    float targetA = lum >= 145.0 ? 122f : (lum < 95.0 ? 138f : 130f);
+                // Non-intrusive maximized acrylic tinted by Windows system light/dark theme (zero screen capture)
+                bool lightTheme = IsSystemLightTheme();
+                accent = AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND;
+                abgrColor = lightTheme ? 0x98F2EEF0u : 0xB8201816u;
+                fillOpacity = 0.0f;
+                strokeOpacity = 0.22f;
+            }
+            else
+            {
+                bool windowSettled = (now - _foregroundChangedMs) >= 240;
+                bool sampleDue = !_hasSampledColor
+                    ? windowSettled
+                    : (windowSettled && (now - _lastSampleTickMs >= 900 || _lastSampleTickMs < _foregroundChangedMs));
 
-                    if (!_hasSampledColor)
+                if (sampleDue)
+                {
+                    _lastSampleTickMs = now;
+                    if (TrySampleStripAboveTaskbar(primaryTaskbar, out byte sr, out byte sg, out byte sb))
                     {
-                        _curR = sr;
-                        _curG = sg;
-                        _curB = sb;
-                        _curA = 28f;
-                        _targetR = sr;
-                        _targetG = sg;
-                        _targetB = sb;
-                        _targetA = targetA;
-                        _hasSampledColor = true;
-                    }
-                    else
-                    {
-                        float diff = MathF.Abs(sr - _targetR) + MathF.Abs(sg - _targetG) + MathF.Abs(sb - _targetB);
-                        if (diff >= 12f || MathF.Abs(targetA - _targetA) >= 4f)
+                        double lum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+                        float targetA = lum >= 145.0 ? 122f : (lum < 95.0 ? 138f : 130f);
+
+                        if (!_hasSampledColor)
                         {
+                            _curR = sr;
+                            _curG = sg;
+                            _curB = sb;
+                            _curA = 28f;
                             _targetR = sr;
                             _targetG = sg;
                             _targetB = sb;
                             _targetA = targetA;
+                            _hasSampledColor = true;
+                        }
+                        else
+                        {
+                            float diff = MathF.Abs(sr - _targetR) + MathF.Abs(sg - _targetG) + MathF.Abs(sb - _targetB);
+                            if (diff >= 12f || MathF.Abs(targetA - _targetA) >= 4f)
+                            {
+                                _targetR = sr;
+                                _targetG = sg;
+                                _targetB = sb;
+                                _targetA = targetA;
+                            }
                         }
                     }
                 }
+
+                // Gentle, zero-stutter exponential glide (tau = 0.38s at 25fps -> ~0.9s smooth transition)
+                float alphaStep = 1f - MathF.Exp(-dtSec / 0.38f);
+                _curR += (_targetR - _curR) * alphaStep;
+                _curG += (_targetG - _curG) * alphaStep;
+                _curB += (_targetB - _curB) * alphaStep;
+                _curA += (_targetA - _curA) * alphaStep;
+
+                float remaining =
+                    MathF.Abs(_targetR - _curR) +
+                    MathF.Abs(_targetG - _curG) +
+                    MathF.Abs(_targetB - _curB) +
+                    MathF.Abs(_targetA - _curA);
+
+                if (remaining > 2.0f)
+                {
+                    needFastFrames = true;
+                }
+                else
+                {
+                    _curR = _targetR;
+                    _curG = _targetG;
+                    _curB = _targetB;
+                    _curA = _targetA;
+                }
+
+                byte r = (byte)Math.Clamp((int)MathF.Round(_curR), 0, 255);
+                byte g = (byte)Math.Clamp((int)MathF.Round(_curG), 0, 255);
+                byte b = (byte)Math.Clamp((int)MathF.Round(_curB), 0, 255);
+                byte a = (byte)Math.Clamp((int)MathF.Round(_curA), 1, 255);
+
+                accent = AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND;
+                abgrColor = ((uint)a << 24) | ((uint)b << 16) | ((uint)g << 8) | r;
+                fillOpacity = 0.0f;
+                strokeOpacity = 0.22f;
             }
-
-            // Gentle, zero-stutter exponential glide (tau = 0.38s at 25fps -> ~0.9s smooth transition)
-            float alphaStep = 1f - MathF.Exp(-dtSec / 0.38f);
-            _curR += (_targetR - _curR) * alphaStep;
-            _curG += (_targetG - _curG) * alphaStep;
-            _curB += (_targetB - _curB) * alphaStep;
-            _curA += (_targetA - _curA) * alphaStep;
-
-            float remaining =
-                MathF.Abs(_targetR - _curR) +
-                MathF.Abs(_targetG - _curG) +
-                MathF.Abs(_targetB - _curB) +
-                MathF.Abs(_targetA - _curA);
-
-            if (remaining > 2.0f)
-            {
-                needFastFrames = true;
-            }
-            else
-            {
-                _curR = _targetR;
-                _curG = _targetG;
-                _curB = _targetB;
-                _curA = _targetA;
-            }
-
-            byte r = (byte)Math.Clamp((int)MathF.Round(_curR), 0, 255);
-            byte g = (byte)Math.Clamp((int)MathF.Round(_curG), 0, 255);
-            byte b = (byte)Math.Clamp((int)MathF.Round(_curB), 0, 255);
-            byte a = (byte)Math.Clamp((int)MathF.Round(_curA), 1, 255);
-
-            accent = AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND;
-            abgrColor = ((uint)a << 24) | ((uint)b << 16) | ((uint)g << 8) | r;
-            fillOpacity = 0.0f;
-            strokeOpacity = 0.22f;
         }
         else
         {
@@ -454,6 +481,19 @@ public sealed class TaskbarTransparencyService : IDisposable
     {
         _timer?.Dispose();
         _timer = null;
+    }
+
+    private static bool IsSystemLightTheme()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            if (key?.GetValue("SystemUsesLightTheme") is int sysVal) return sysVal != 0;
+            if (key?.GetValue("AppsUseLightTheme") is int appVal) return appVal != 0;
+        }
+        catch { }
+        return false;
     }
 
     private static bool TrySampleStripAboveTaskbar(IntPtr taskbarHwnd, out byte avgR, out byte avgG, out byte avgB)

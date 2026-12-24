@@ -1,192 +1,463 @@
 <Window x:Class="AuroraDesk.App.Windows.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="700" Height="560" WindowStartupLocation="CenterScreen"
-        Background="#131520" Foreground="#F1F5F9" Title="AuroraDesk 设置与定制中心">
-    <Grid Margin="18">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="44"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="46"/>
-        </Grid.RowDefinitions>
+        Width="780" Height="600" MinWidth="720" MinHeight="540" WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
+        Background="#10121C" Foreground="#F1F5F9" Title="AuroraDesk 设置">
+    <Window.Resources>
+        <Style x:Key="NavRadioStyle" TargetType="RadioButton">
+            <Setter Property="GroupName" Value="SettingsNav"/>
+            <Setter Property="Foreground" Value="#A5B0C7"/>
+            <Setter Property="FontFamily" Value="Microsoft YaHei UI"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="NavBd" Background="Transparent" CornerRadius="9" Padding="12,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="26"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="Indicator" Width="3" Height="16" CornerRadius="1.5"
+                                        Background="#A78BFA" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="1" Text="{TemplateBinding Tag}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="13.5" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                <ContentPresenter Grid.Column="2" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="NavBd" Property="Background" Value="#1B2033"/>
+                                <Setter Property="Foreground" Value="#E2E8F0"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="NavBd" Property="Background" Value="#252B45"/>
+                                <Setter TargetName="Indicator" Property="Visibility" Value="Visible"/>
+                                <Setter Property="Foreground" Value="#F8FAFC"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
-        <!-- Header -->
-        <Grid Grid.Row="0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Width="4" Height="20" CornerRadius="2" Background="#A78BFA" Margin="0,0,10,0"/>
-                <TextBlock Text="AuroraDesk 定制与管理中心" FontSize="17" FontWeight="Bold" FontFamily="Microsoft YaHei UI"/>
-            </StackPanel>
-            <TextBlock Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" TextAlignment="Right"
-                       Text="By Steveaaaaa and Xiaoleng" FontSize="11" Foreground="#8790A9" TextTrimming="CharacterEllipsis"/>
-        </Grid>
+        <Style x:Key="SettingSectionCard" TargetType="Border">
+            <Setter Property="Background" Value="#161928"/>
+            <Setter Property="BorderBrush" Value="#262D47"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="16,14"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+    </Window.Resources>
 
-        <!-- Tabs -->
-        <TabControl Grid.Row="1" Background="#1A1D2D" BorderBrush="#2E334D" Foreground="#F1F5F9" Margin="0,8,0,10">
-            <!-- Tab 1: Categories & Templates -->
-            <TabItem Header="📁 分类管理与模板" Padding="14,6">
-                <Grid Margin="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="196"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
-                        <TextBlock Text="快速应用模板：" VerticalAlignment="Center" Foreground="#CBD5E1" Margin="0,0,8,0"/>
-                        <Button Content="通用学生 / 工科办公版" Padding="10,5" Margin="0,0,8,0" Click="BtnTpl1_Click"/>
-                        <Button Content="程序员 / 工科开发版" Padding="10,5" Margin="0,0,8,0" Click="BtnTpl2_Click"/>
-                        <Button Content="+ 新增分类" Padding="10,5" Click="BtnAddCat_Click"/>
+        <!-- Left Navigation Rail -->
+        <Border Grid.Column="0" Background="#131624" BorderBrush="#222840" BorderThickness="0,0,1,0" Padding="14,18">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="4,0,0,20">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="4" Height="18" CornerRadius="2" Background="#A78BFA" Margin="0,0,9,0"/>
+                        <TextBlock Text="AuroraDesk" FontSize="16" FontWeight="Bold" FontFamily="Segoe UI" Foreground="#F8FAFC"/>
                     </StackPanel>
+                    <TextBlock Text="设置与偏好" FontSize="11" Foreground="#7E8AA6" Margin="13,3,0,0" FontFamily="Microsoft YaHei UI"/>
+                </StackPanel>
 
-                    <DataGrid x:Name="CategoriesGrid" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
-                              Background="#131520" Foreground="#F1F5F9" RowBackground="#1A1D2E" AlternatingRowBackground="#1E2236"
-                              BorderBrush="#2E334D" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#28FFFFFF"
-                              HeadersVisibility="Column">
+                <TextBlock DockPanel.Dock="Bottom" Text="By Steveaaaaa and Xiaoleng"
+                           FontSize="10.5" Foreground="#69748F" Margin="6,8,0,0" TextTrimming="CharacterEllipsis"/>
+
+                <StackPanel>
+                    <RadioButton x:Name="NavCategories" Content="分类与模板" Tag="&#xE8B7;" Style="{StaticResource NavRadioStyle}" IsChecked="True" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavWidgets" Content="桌面挂件" Tag="&#xE74C;" Style="{StaticResource NavRadioStyle}" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavAppearance" Content="外观与透明" Tag="&#xE790;" Style="{StaticResource NavRadioStyle}" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavTaskbar" Content="任务栏" Tag="&#xE75E;" Style="{StaticResource NavRadioStyle}" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavDesktop" Content="桌面收纳" Tag="&#xE7F4;" Style="{StaticResource NavRadioStyle}" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavRestore" Content="系统与还原" Tag="&#xE777;" Style="{StaticResource NavRadioStyle}" Checked="Nav_Checked"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Right Content Area -->
+        <Grid Grid.Column="1" Margin="20,18,20,16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="46"/>
+            </Grid.RowDefinitions>
+
+            <!-- Page 1: Categories -->
+            <Grid x:Name="PageCategories" Grid.Row="0" Visibility="Visible">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="分类与模板" FontSize="18" FontWeight="Bold" FontFamily="Microsoft YaHei UI" Margin="0,0,0,12"/>
+
+                <StackPanel Grid.Row="1" Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="210"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="CmbTemplate" Grid.Column="0" Style="{StaticResource DarkComboBox}"
+                                  DisplayMemberPath="Name" SelectionChanged="CmbTemplate_SelectionChanged"/>
+                        <Button Grid.Column="1" Content="套用模板" Style="{StaticResource DarkButton}" Margin="8,0,0,0" Click="BtnApplyTemplate_Click"/>
+                        <Button Grid.Column="3" Content="+ 新增分类" Style="{StaticResource DarkButton}" Click="BtnAddCat_Click"/>
+                    </Grid>
+                    <TextBlock x:Name="TemplateDescText" Text="" Foreground="#8894B0" FontSize="11.5" Margin="2,6,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+
+                <Border Grid.Row="2" Background="#161928" BorderBrush="#262D47" BorderThickness="1" CornerRadius="10" Padding="1">
+                    <DataGrid x:Name="CategoriesGrid" AutoGenerateColumns="False" CanUserAddRows="False"
+                              Background="#161928" Foreground="#F1F5F9" RowBackground="#161928" AlternatingRowBackground="#1B1F33"
+                              BorderThickness="0" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#20FFFFFF"
+                              HeadersVisibility="Column" SelectionMode="Single" RowHeight="32">
                         <DataGrid.ColumnHeaderStyle>
                             <Style TargetType="DataGridColumnHeader">
-                                <Setter Property="Background" Value="#24283D"/>
-                                <Setter Property="Foreground" Value="#E2E8F0"/>
-                                <Setter Property="Padding" Value="8,6"/>
+                                <Setter Property="Background" Value="#1E2338"/>
+                                <Setter Property="Foreground" Value="#CBD5E1"/>
+                                <Setter Property="Padding" Value="10,7"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="FontSize" Value="12"/>
+                                <Setter Property="BorderBrush" Value="#262D47"/>
+                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
                             </Style>
                         </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.CellStyle>
+                            <Style TargetType="DataGridCell">
+                                <Setter Property="Padding" Value="8,4"/>
+                                <Setter Property="BorderThickness" Value="0"/>
+                                <Setter Property="VerticalAlignment" Value="Center"/>
+                                <Style.Triggers>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter Property="Background" Value="#3C7C3AED"/>
+                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.CellStyle>
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="文件夹名" Binding="{Binding FolderName}" Width="140"/>
-                            <DataGridTextColumn Header="显示标题" Binding="{Binding Title}" Width="125"/>
-                            <DataGridTextColumn Header="副标题说明" Binding="{Binding Subtitle}" Width="165"/>
-                            <DataGridTextColumn Header="色条色值" Binding="{Binding AccentHex}" Width="80"/>
-                            <DataGridTextColumn Header="自定义关键词" Binding="{Binding Keywords}" Width="*"/>
+                            <DataGridTextColumn Header="文件夹名" Binding="{Binding FolderName}" Width="128"/>
+                            <DataGridTextColumn Header="显示标题" Binding="{Binding Title}" Width="116"/>
+                            <DataGridTextColumn Header="副标题（留空自动预览）" Binding="{Binding Subtitle}" Width="155"/>
+                            <DataGridTextColumn Header="色标" Binding="{Binding AccentHex}" Width="72"/>
+                            <DataGridTextColumn Header="匹配关键词" Binding="{Binding Keywords}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>
+                </Border>
 
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,0">
-                        <Button Content="删除选中分类" Padding="10,5" Click="BtnDelCat_Click"/>
-                        <TextBlock Text="  提示：修改后点击右下角「保存并立即生效」即可实时刷新工作台" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11"/>
-                    </StackPanel>
+                <Grid Grid.Row="3" Margin="0,10,0,0">
+                    <Button Content="删除选中分类" Style="{StaticResource DangerButton}" HorizontalAlignment="Left" Click="BtnDelCat_Click"/>
+                    <TextBlock Text="副标题留空时，卡片会自动显示该分类下常用的应用名" HorizontalAlignment="Right"
+                               VerticalAlignment="Center" Foreground="#8894B0" FontSize="11.5"/>
                 </Grid>
-            </TabItem>
+            </Grid>
 
-            <!-- Tab 2: Appearance -->
-            <TabItem Header="🎨 毛玻璃外观" Padding="14,6">
-                <StackPanel Margin="18">
-                    <TextBlock Text="浮窗底色浓度（越低越通透、越突出壁纸）：" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
-                        <Slider x:Name="OpacitySlider" Minimum="0.18" Maximum="0.82" TickFrequency="0.05" Width="360"
-                                ValueChanged="OpacitySlider_ValueChanged"/>
-                        <TextBlock x:Name="OpacityValueText" Text="45%" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="#A78BFA" FontWeight="Bold"/>
-                    </StackPanel>
+            <!-- Page 2: Desktop Widgets -->
+            <ScrollViewer x:Name="PageWidgets" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="桌面挂件" FontSize="18" FontWeight="Bold" FontFamily="Microsoft YaHei UI" Margin="0,0,0,12"/>
 
-                    <TextBlock Text="主题强调光效色：" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,22">
-                        <Button Content="樱花紫 (#A78BFA)" Tag="#A78BFA" Padding="10,6" Margin="0,0,8,0" Click="AccentPreset_Click"/>
-                        <Button Content="极光蓝 (#38BDF8)" Tag="#38BDF8" Padding="10,6" Margin="0,0,8,0" Click="AccentPreset_Click"/>
-                        <Button Content="翡翠绿 (#34D399)" Tag="#34D399" Padding="10,6" Margin="0,0,8,0" Click="AccentPreset_Click"/>
-                        <Button Content="琥珀金 (#FBBF24)" Tag="#FBBF24" Padding="10,6" Margin="0,0,8,0" Click="AccentPreset_Click"/>
-                        <Button Content="珊瑚粉 (#F472B6)" Tag="#F472B6" Padding="10,6" Click="AccentPreset_Click"/>
-                    </StackPanel>
-
-                    <Button Content="重置所有浮窗到默认左右停靠位置" HorizontalAlignment="Left" Padding="12,6" Margin="0,0,0,18" Click="BtnResetPos_Click"/>
-
-                    <Border Background="#182032" BorderBrush="#2E3654" BorderThickness="1" CornerRadius="10" Padding="14">
+                    <Border Style="{StaticResource SettingSectionCard}">
                         <StackPanel>
-                            <TextBlock Text="任务栏透明化（类 TranslucentTB · Win11 XAML 挂载 + Win10 兼容）" FontSize="13" FontWeight="SemiBold" Foreground="#C4B5FD" Margin="0,0,0,10"/>
-                            <CheckBox x:Name="ChkTaskbarEnable" Content="启用任务栏透明（退出 AuroraDesk 时自动无损还原原生任务栏）" Foreground="#F1F5F9" FontSize="12.5" Margin="0,0,0,10" Click="TaskbarOption_Changed"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <TextBlock Text="桌面态样式：" VerticalAlignment="Center" Foreground="#CBD5E1" Margin="0,0,10,0"/>
-                                <RadioButton x:Name="RbTaskbarClear" GroupName="TaskbarStyle" Content="全透明 (Clear)" Foreground="#F1F5F9" Margin="0,0,16,0" Click="TaskbarOption_Changed"/>
-                                <RadioButton x:Name="RbTaskbarTranslucent" GroupName="TaskbarStyle" Content="深色半透明" Foreground="#F1F5F9" Margin="0,0,16,0" Click="TaskbarOption_Changed"/>
-                                <RadioButton x:Name="RbTaskbarAcrylic" GroupName="TaskbarStyle" Content="毛玻璃 (Acrylic)" Foreground="#F1F5F9" Click="TaskbarOption_Changed"/>
-                            </StackPanel>
-                            <CheckBox x:Name="ChkTaskbarDarkMax" Content="窗口最大化时开启自适应毛玻璃（随当前窗口底部主色调平滑渐变）" Foreground="#CBD5E1" FontSize="12" Click="TaskbarOption_Changed"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </TabItem>
-
-            <TabItem Header="收纳盒透明度" Padding="14,6">
-                <StackPanel Margin="18" MaxWidth="475" HorizontalAlignment="Left">
-                    <CheckBox x:Name="ChkAdaptiveStorage" Content="智能透明" Foreground="#F1F5F9" FontSize="13"
-                              FontWeight="SemiBold" Click="AdaptiveStorage_Click"/>
-                    <Grid x:Name="StorageRangePanel" Margin="0,18,0,0" IsEnabled="{Binding IsChecked, ElementName=ChkAdaptiveStorage}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="100"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="54"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="40"/>
-                            <RowDefinition Height="40"/>
-                        </Grid.RowDefinitions>
-                        <Label Target="{Binding ElementName=StorageMinSlider}" Content="最通透" Foreground="#CBD5E1"
-                               Padding="0" VerticalAlignment="Center"/>
-                        <Slider x:Name="StorageMinSlider" Grid.Column="1" Width="270" VerticalAlignment="Center"
-                                TickFrequency="0.01" IsSnapToTickEnabled="True" ValueChanged="StorageRange_Changed"/>
-                        <TextBlock x:Name="StorageMinText" Grid.Column="2" Foreground="#C4B5FD"
-                                   TextAlignment="Right" VerticalAlignment="Center"/>
-                        <Label Grid.Row="1" Target="{Binding ElementName=StorageMaxSlider}" Content="最不透明" Foreground="#CBD5E1"
-                               Padding="0" VerticalAlignment="Center"/>
-                        <Slider x:Name="StorageMaxSlider" Grid.Row="1" Grid.Column="1" Width="270" VerticalAlignment="Center"
-                                TickFrequency="0.01" IsSnapToTickEnabled="True" ValueChanged="StorageRange_Changed"/>
-                        <TextBlock x:Name="StorageMaxText" Grid.Row="1" Grid.Column="2" Foreground="#C4B5FD"
-                                   TextAlignment="Right" VerticalAlignment="Center"/>
-                    </Grid>
-                </StackPanel>
-            </TabItem>
-
-            <!-- System & Restore -->
-            <TabItem Header="⚙ 系统与还原" Padding="14,6">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="18">
-                    <CheckBox x:Name="ChkAutoStart" Content="开机自动启动 AuroraDesk" Foreground="#F1F5F9" FontSize="13" Margin="0,0,0,12" Click="SystemOption_Changed"/>
-                    <CheckBox x:Name="ChkHideIcons" Content="隐藏桌面原有系统/文件夹图标（只保留毛玻璃工作台与壁纸）" Foreground="#F1F5F9" FontSize="13" Margin="0,0,0,12" Click="SystemOption_Changed"/>
-
-                    <Border Background="#182032" BorderBrush="#2E3654" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,16">
-                        <StackPanel>
-                            <TextBlock Text="桌面文件与快速访问" FontSize="13" FontWeight="SemiBold" Foreground="#C4B5FD" Margin="0,0,0,10"/>
-                            <CheckBox x:Name="ChkKeepDesktopFiles" Content="只分类，不移动桌面文件" Foreground="#F1F5F9" FontSize="13" Click="DesktopMode_Changed"/>
-                            <TextBlock Text="原件仍在「桌面」，也会出现在收纳盒和搜索里。已经归档的文件留在 DesktopHub。"
-                                       TextWrapping="Wrap" Foreground="#CBD5E1" FontSize="11.5" Margin="0,6,0,10"/>
-                            <CheckBox x:Name="ChkAutoTidy" Content="自动把桌面新文件移入 DesktopHub" Foreground="#F1F5F9" FontSize="12.5"
-                                      Margin="0,0,0,12" Click="SystemOption_Changed"/>
-                            <Button x:Name="BtnPinDesktopHub" Content="将 DesktopHub 固定到快速访问" HorizontalAlignment="Left"
-                                    Padding="12,6" Click="PinDesktopHub_Click"/>
-                            <TextBlock x:Name="QuickAccessStatus" Text="也可以在支持快速访问的「打开」或「另存为」窗口中使用。"
-                                       Foreground="#CBD5E1" FontSize="11.5" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <CheckBox x:Name="ChkLockWidgets" Content="锁定挂件与面板位置"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="WidgetToggle_Changed"/>
+                            <TextBlock Text="锁定后单击不会误拖；需要调整位置时，按住 Alt + 鼠标左键即可拖动，或在托盘菜单中解锁。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,5,0,0"/>
                         </StackPanel>
                     </Border>
 
-                    <Border Background="#182032" BorderBrush="#2E3654" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,0,0,16">
+                    <Border Style="{StaticResource SettingSectionCard}">
                         <StackPanel>
-                            <TextBlock Text="左侧收纳浮窗显示开关（即时生效）" FontSize="13" FontWeight="SemiBold" Foreground="#C4B5FD" Margin="0,0,0,10"/>
+                            <CheckBox x:Name="ChkShowClockWeather" Content="时间与天气"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="WidgetToggle_Changed"/>
+                            <TextBlock Text="在桌面显示日期、时间与当地天气；鼠标悬停可查看体感温度、湿度和风速，并可点击刷新。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,5,0,12"/>
+
+                            <CheckBox x:Name="ChkWeatherAuto" Content="自动定位城市"
+                                      Style="{StaticResource ModernToggleSwitch}" Margin="0,0,0,10" Click="WeatherMode_Changed"/>
+
+                            <Grid x:Name="WeatherManualPanel">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="136"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="国家 / 地区" Foreground="#9FB2D4" FontSize="11" Margin="2,0,0,5"/>
+                                    <ComboBox x:Name="CmbWeatherCountry" Style="{StaticResource DarkComboBox}"
+                                              DisplayMemberPath="Name" SelectionChanged="CmbWeatherCountry_SelectionChanged"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="省市 / 城市" Foreground="#9FB2D4" FontSize="11" Margin="2,0,0,5"/>
+                                    <ComboBox x:Name="CmbWeatherCity" Style="{StaticResource DarkComboBox}"
+                                              DisplayMemberPath="DisplayName" SelectionChanged="CmbWeatherCity_SelectionChanged"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock x:Name="WeatherLocationHint" Text="选择国家与城市后立即更新天气。"
+                                       Foreground="#8E9AB8" FontSize="11" Margin="2,8,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <CheckBox x:Name="ChkShowAudioVisualizer" Content="音乐声波与正在播放"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="WidgetToggle_Changed"/>
+                            <TextBlock Text="随系统音频律动，自动显示网易云、QQ 音乐、Spotify、浏览器等正在播放的曲目；暂停或无声时自动淡出。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,5,0,12"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="86"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="声波灵敏度" Foreground="#CBD5E1" FontSize="12" VerticalAlignment="Center"/>
+                                <Slider x:Name="AudioSensSlider" Grid.Column="1" Style="{StaticResource DarkSlider}"
+                                        Minimum="0.4" Maximum="2.4" TickFrequency="0.1" IsSnapToTickEnabled="True"
+                                        ValueChanged="AudioSensSlider_ValueChanged"/>
+                                <TextBlock x:Name="AudioSensText" Grid.Column="2" Text="1.0x" Foreground="#C4B5FD"
+                                           TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <CheckBox x:Name="ChkShowTelemetry" Content="硬件状态条（温度 · CPU · GPU · 内存 · 网速）"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="WidgetToggle_Changed"/>
+                            <TextBlock Text="显示 CPU、NVIDIA 显卡温度与显存、内存及实时网速；开启 HWiNFO64 共享内存时可同步显示 CPU 温度。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,5,0,12"/>
+                            <Button Content="重置挂件默认位置" Style="{StaticResource DarkButton}" HorizontalAlignment="Left" Click="BtnResetPos_Click"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Page 3: Appearance & Opacity -->
+            <ScrollViewer x:Name="PageAppearance" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="外观与主题风格" FontSize="18" FontWeight="Bold" FontFamily="Microsoft YaHei UI" Margin="0,0,0,12"/>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="桌面设计风格（材质 · 字体 · 装饰 · 排版）" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="ActiveThemeHint" Text="当前：极光毛玻璃" HorizontalAlignment="Right"
+                                           Foreground="#C4B5FD" FontSize="11.5" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <UniformGrid x:Name="ThemeGalleryGrid" Columns="3" Margin="0,0,0,10"/>
+
+                            <Grid Margin="0,2,0,0">
+                                <CheckBox x:Name="ChkApplyThemeLayout" Content="切换风格时同步应用推荐桌面布局"
+                                          Style="{StaticResource ModernToggleSwitch}" VerticalAlignment="Center"
+                                          HorizontalAlignment="Left" Click="ThemeLayoutOpt_Changed"/>
+                                <Button Content="恢复当前风格默认排版" Style="{StaticResource DarkButton}"
+                                        HorizontalAlignment="Right" Click="BtnResetPos_Click"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="面板底色浓度" FontSize="13.5" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="OpacityValueText" Text="38%" HorizontalAlignment="Right"
+                                           Foreground="#C4B5FD" FontWeight="Bold" Typography.NumeralAlignment="Tabular"/>
+                            </Grid>
+                            <Slider x:Name="OpacitySlider" Style="{StaticResource DarkSlider}" Minimum="0.18" Maximum="0.82"
+                                    TickFrequency="0.02" ValueChanged="OpacitySlider_ValueChanged"/>
+                            <TextBlock Text="数值越低越通透，数值越高在浅色壁纸下越清晰。"
+                                       Foreground="#8E9AB8" FontSize="11.5" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <CheckBox x:Name="ChkAdaptiveStorage" Content="收纳栏闲置淡出（鼠标移入恢复清晰）"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="AdaptiveStorage_Click"/>
+                            <Grid x:Name="StorageRangePanel" Margin="0,14,0,0" IsEnabled="{Binding IsChecked, ElementName=ChkAdaptiveStorage}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="86"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="34"/>
+                                    <RowDefinition Height="34"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="最通透" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="12"/>
+                                <Slider x:Name="StorageMinSlider" Grid.Column="1" Style="{StaticResource DarkSlider}"
+                                        TickFrequency="0.01" IsSnapToTickEnabled="True" ValueChanged="StorageRange_Changed"/>
+                                <TextBlock x:Name="StorageMinText" Grid.Column="2" Foreground="#C4B5FD" TextAlignment="Right"
+                                           VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+
+                                <TextBlock Grid.Row="1" Text="最清晰" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="12"/>
+                                <Slider x:Name="StorageMaxSlider" Grid.Row="1" Grid.Column="1" Style="{StaticResource DarkSlider}"
+                                        TickFrequency="0.01" IsSnapToTickEnabled="True" ValueChanged="StorageRange_Changed"/>
+                                <TextBlock x:Name="StorageMaxText" Grid.Row="1" Grid.Column="2" Foreground="#C4B5FD" TextAlignment="Right"
+                                           VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <TextBlock Text="自定义强调色" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <WrapPanel>
+                                <Button Content="樱花紫" Tag="#A78BFA" Style="{StaticResource DarkButton}" Margin="0,0,8,6" Click="AccentPreset_Click"/>
+                                <Button Content="奶油樱粉" Tag="#E8799B" Style="{StaticResource DarkButton}" Margin="0,0,8,6" Click="AccentPreset_Click"/>
+                                <Button Content="丁香月光" Tag="#F0ABFC" Style="{StaticResource DarkButton}" Margin="0,0,8,6" Click="AccentPreset_Click"/>
+                                <Button Content="朱砂红" Tag="#C83E37" Style="{StaticResource DarkButton}" Margin="0,0,8,6" Click="AccentPreset_Click"/>
+                                <Button Content="战术青" Tag="#00D8FF" Style="{StaticResource DarkButton}" Margin="0,0,8,6" Click="AccentPreset_Click"/>
+                                <Button Content="极光蓝" Tag="#38BDF8" Style="{StaticResource DarkButton}" Margin="0,0,8,6" Click="AccentPreset_Click"/>
+                                <Button Content="翡翠绿" Tag="#34D399" Style="{StaticResource DarkButton}" Margin="0,0,8,6" Click="AccentPreset_Click"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <TextBlock Text="左侧小组件" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <CheckBox x:Name="ChkShowRecent" Content="显示「最近使用」" Style="{StaticResource ModernToggleSwitch}" Margin="0,0,0,10" Click="WidgetToggle_Changed"/>
+                            <CheckBox x:Name="ChkShowMost" Content="显示「最多使用」" Style="{StaticResource ModernToggleSwitch}" Click="WidgetToggle_Changed"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Page 4: Taskbar Transparency -->
+            <ScrollViewer x:Name="PageTaskbar" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="任务栏" FontSize="18" FontWeight="Bold" FontFamily="Microsoft YaHei UI" Margin="0,0,0,12"/>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <CheckBox x:Name="ChkTaskbarEnable" Content="启用任务栏透明"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="TaskbarOption_Changed"/>
+
+                            <TextBlock Text="桌面态样式" Foreground="#CBD5E1" FontSize="12.5" Margin="0,16,0,8"/>
                             <StackPanel Orientation="Horizontal">
-                                <CheckBox x:Name="ChkShowRecent" Content="显示「最近使用」浮窗" Foreground="#F1F5F9" FontSize="12.5" Margin="0,0,28,0" Click="WidgetToggle_Changed"/>
-                                <CheckBox x:Name="ChkShowMost" Content="显示「最多使用」浮窗" Foreground="#F1F5F9" FontSize="12.5" Click="WidgetToggle_Changed"/>
+                                <RadioButton x:Name="RbTaskbarClear" GroupName="TaskbarStyle" Content="全透明"
+                                             Style="{StaticResource ModernRadioChip}" Margin="0,0,8,0" Click="TaskbarOption_Changed"/>
+                                <RadioButton x:Name="RbTaskbarTranslucent" GroupName="TaskbarStyle" Content="深色半透明"
+                                             Style="{StaticResource ModernRadioChip}" Margin="0,0,8,0" Click="TaskbarOption_Changed"/>
+                                <RadioButton x:Name="RbTaskbarAcrylic" GroupName="TaskbarStyle" Content="毛玻璃"
+                                             Style="{StaticResource ModernRadioChip}" Click="TaskbarOption_Changed"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <Border Background="#28EF4444" BorderBrush="#66EF4444" BorderThickness="1" CornerRadius="10" Padding="14">
+                    <Border Style="{StaticResource SettingSectionCard}">
                         <StackPanel>
-                            <TextBlock Text="无损还原原桌面" FontSize="13.5" FontWeight="Bold" Foreground="#FCA5A5" Margin="0,0,0,6"/>
-                            <TextBlock Text="点击下方按钮将把所有归档过的文件移回原始桌面位置、恢复系统桌面图标并关闭开机自启。"
-                                       TextWrapping="Wrap" Foreground="#E2E8F0" FontSize="11.5" Margin="0,0,0,10"/>
-                            <Button Content="一键还原原桌面并退出" HorizontalAlignment="Left" Padding="14,6" Click="BtnRestoreAll_Click"/>
+                            <TextBlock Text="最大化与兼容设置" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <CheckBox x:Name="ChkTaskbarDarkMax" Content="窗口最大化时切换为毛玻璃"
+                                      Style="{StaticResource ModernToggleSwitch}" Margin="0,0,0,12" Click="TaskbarOption_Changed"/>
+
+                            <CheckBox x:Name="ChkTaskbarUseTap" Content="Win11 深度透明模式"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="TaskbarOption_Changed"/>
+                            <TextBlock Text="隐藏任务栏原生底板以获得更通透的透明效果；如遇兼容问题可关闭。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,5,0,12"/>
+
+                            <CheckBox x:Name="ChkTaskbarSampling" Content="最大化时按屏幕边缘动态取色"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="TaskbarOption_Changed"/>
+                            <TextBlock Text="默认跟随 Windows 浅色 / 深色主题配色；开启后会按当前窗口底部颜色动态调整。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,5,0,0"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-        </TabControl>
+            </ScrollViewer>
 
-        <!-- Bottom Save Bar -->
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-            <Button Content="关闭" Width="88" Height="32" Margin="0,0,10,0" Click="BtnClose_Click"/>
-            <Button Content="保存并立即生效" Width="136" Height="32" Background="#7C3AED" Foreground="White" BorderThickness="0"
-                    FontWeight="SemiBold" Click="BtnSave_Click"/>
-        </StackPanel>
+            <!-- Page 5: Desktop & Shortcuts -->
+            <ScrollViewer x:Name="PageDesktop" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="桌面收纳" FontSize="18" FontWeight="Bold" FontFamily="Microsoft YaHei UI" Margin="0,0,0,12"/>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <CheckBox x:Name="ChkIncludePublicDesktop" Content="同时收录公共桌面快捷方式"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="DesktopMode_Changed"/>
+                            <TextBlock Text="许多安装程序会把快捷方式创建在公共桌面，开启后会自动同步到对应分类。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,6,0,14"/>
+
+                            <CheckBox x:Name="ChkKeepDesktopFiles" Content="原位分类，不移动桌面文件"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="DesktopMode_Changed"/>
+                            <TextBlock Text="文件留在桌面原位置，仅在收纳栏中分类显示；依然支持手动拖拽或右键调整分类。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap" Margin="0,6,0,14"/>
+
+                            <CheckBox x:Name="ChkAutoTidy" Content="自动将个人桌面新增文件移入 DesktopHub"
+                                      Style="{StaticResource ModernToggleSwitch}" Click="SystemOption_Changed"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <TextBlock Text="文件夹与隐藏项" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Button x:Name="BtnPinDesktopHub" Content="将 DesktopHub 固定到快速访问" Style="{StaticResource DarkButton}"
+                                        Margin="0,0,10,0" Click="PinDesktopHub_Click"/>
+                                <Button x:Name="BtnClearHidden" Content="恢复已隐藏的桌面项" Style="{StaticResource DarkButton}"
+                                        Click="BtnClearHidden_Click"/>
+                            </StackPanel>
+                            <TextBlock x:Name="QuickAccessStatus" Text="固定后可在资源管理器左侧或「另存为」窗口中快速定位 DesktopHub。"
+                                       Foreground="#8E9AB8" FontSize="11.5" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Page 6: System & Restore -->
+            <ScrollViewer x:Name="PageRestore" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="系统与还原" FontSize="18" FontWeight="Bold" FontFamily="Microsoft YaHei UI" Margin="0,0,0,12"/>
+
+                    <Border Style="{StaticResource SettingSectionCard}">
+                        <StackPanel>
+                            <CheckBox x:Name="ChkAutoStart" Content="开机自启动"
+                                      Style="{StaticResource ModernToggleSwitch}" Margin="0,0,0,12" Click="SystemOption_Changed"/>
+                            <CheckBox x:Name="ChkHideIcons" Content="隐藏系统桌面图标"
+                                      Style="{StaticResource ModernToggleSwitch}" Margin="0,0,0,14" Click="SystemOption_Changed"/>
+                            <Button Content="重新打开使用引导" Style="{StaticResource DarkButton}"
+                                    HorizontalAlignment="Left" Click="BtnOpenWizard_Click"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#20EF4444" BorderBrush="#58EF4444" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                        <StackPanel>
+                            <TextBlock Text="还原桌面" FontSize="14" FontWeight="Bold" Foreground="#FCA5A5" Margin="0,0,0,6"/>
+                            <TextBlock Text="将已移入 DesktopHub 的文件移回桌面原位置，恢复系统图标显示，并关闭任务栏透明与开机自启。"
+                                       TextWrapping="Wrap" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,12"/>
+                            <Button Content="还原桌面并退出" Style="{StaticResource DangerButton}" HorizontalAlignment="Left" Click="BtnRestoreAll_Click"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Bottom Save Bar -->
+            <Grid Grid.Row="1" Margin="0,10,0,0">
+                <Border VerticalAlignment="Top" Height="1" Background="#222840"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                    <Button Content="关闭" Style="{StaticResource DarkButton}" Width="88" Margin="0,0,10,0" Click="BtnClose_Click"/>
+                    <Button Content="保存" Style="{StaticResource AccentButton}" Width="116" Click="BtnSave_Click"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

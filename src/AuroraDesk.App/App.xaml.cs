@@ -24,6 +24,9 @@ public partial class App : System.Windows.Application
     private LeftRecentWindow? _leftRecent;
     private LeftMostWindow? _leftMost;
     private RightHubWindow? _rightHub;
+    private ClockWeatherWindow? _clockWeather;
+    private AudioVisualizerWindow? _audioVisualizer;
+    private TelemetryHudWindow? _telemetryHud;
     private DrawerWindow? _drawer;
     private SearchWindow? _search;
     private SettingsWindow? _settings;
@@ -85,14 +88,17 @@ public partial class App : System.Windows.Application
         }
 
         _controller = new AppController();
+        ThemeManager.ApplyGlobalThemeResources(_controller.Config);
+        _controller.ConfigChanged += () => Dispatcher.Invoke(() => ThemeManager.ApplyGlobalThemeResources(_controller.Config));
 
-        if (!_controller.Config.Initialized)
+        if (!_controller.Config.Initialized || _controller.Config.OnboardingVersion < Core.Models.AppConfig.CurrentOnboardingVersion)
         {
             var wizard = new WelcomeWizardWindow(_controller);
             bool? ok = wizard.ShowDialog();
             if (ok != true)
             {
                 _controller.Config.Initialized = true;
+                _controller.Config.OnboardingVersion = Core.Models.AppConfig.CurrentOnboardingVersion;
                 _controller.ConfigService.Save();
             }
         }
@@ -101,6 +107,9 @@ public partial class App : System.Windows.Application
         _leftRecent = new LeftRecentWindow(_controller);
         _leftMost = new LeftMostWindow(_controller);
         _rightHub = new RightHubWindow(_controller);
+        _clockWeather = new ClockWeatherWindow(_controller);
+        _audioVisualizer = new AudioVisualizerWindow(_controller);
+        _telemetryHud = new TelemetryHudWindow(_controller);
         _drawer = new DrawerWindow(_controller);
         _ = new StorageOpacityController(_controller, _rightHub.RootBorder, _drawer.RootBorder);
         _search = new SearchWindow(_controller);
@@ -115,21 +124,31 @@ public partial class App : System.Windows.Application
         _controller.CloseDrawerIfMatchesRequested += folder => _drawer?.CloseIfShowingFolder(folder);
         _controller.OpenSearchRequested += () => _search?.OpenAndFocus();
         _controller.OpenSettingsRequested += OpenSettingsWindow;
+        _controller.ThemeLayoutRequested += () => Dispatcher.Invoke(ResetWidgetPositions);
 
         _leftSystem.Show();
         if (_controller.Config.ShowRecentWidget) _leftRecent.Show();
         if (_controller.Config.ShowMostWidget) _leftMost.Show();
+        if (_controller.Config.ShowClockWeatherWidget) _clockWeather.Show();
+        if (_controller.Config.ShowAudioVisualizerWidget) _audioVisualizer.Show();
+        if (_controller.Config.ShowTelemetryWidget) _telemetryHud.Show();
         _rightHub.Show();
 
         // Register Alt + Space global hotkey on RightHub window handle
         _hotkey = new GlobalHotkeyHelper();
         _hotkey.RegisterAltSpace(_rightHub, () => Dispatcher.Invoke(() => _search?.OpenAndFocus()));
 
-        DesktopIconsHelper.SetSystemIconsHidden(_controller.Config.HideDesktopIcons);
-        DesktopIconsHelper.SetDesktopIconsVisible(!_controller.Config.HideDesktopIcons);
-
-        _controller.ApplyAutostart(_controller.Config.AutoStart);
-        _controller.UpdateDesktopWatcher();
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            DesktopIconsHelper.SetSystemIconsHidden(_controller.Config.HideDesktopIcons);
+            DesktopIconsHelper.SetDesktopIconsVisible(!_controller.Config.HideDesktopIcons);
+            _controller.ApplyAutostart(_controller.Config.AutoStart);
+            _controller.UpdateDesktopWatcher();
+            if (_controller.Config.AutoTidyDesktop && !_controller.Config.KeepDesktopFilesInPlace)
+            {
+                _controller.RunTidyDesktop(showNotice: false);
+            }
+        }), System.Windows.Threading.DispatcherPriority.Background);
         _taskbarService = new TaskbarTransparencyService(GitHubUpdateService.InstalledTaskbarComponent);
         ApplyTaskbarTransparency();
         _controller.ConfigChanged += ApplyTaskbarTransparency;
@@ -154,7 +173,10 @@ public partial class App : System.Windows.Application
         }
 
         if (release == null || _appLifetime.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
-        new UpdateWindow(release, _controller.ConfigService) { Owner = _settings ?? (Window?)_rightHub }.ShowDialog();
+        var updateWin = new UpdateWindow(release, _controller.ConfigService);
+        if (_settings != null && _settings.IsVisible) updateWin.Owner = _settings;
+        updateWin.Loaded += (_, _) => DesktopWindowPin.BringAboveWidgets(updateWin);
+        updateWin.ShowDialog();
     }
 
     private void ApplyWidgetVisibility()
@@ -162,15 +184,21 @@ public partial class App : System.Windows.Application
         if (_controller == null) return;
         Dispatcher.Invoke(() =>
         {
-            if (_leftRecent != null)
+            static void SyncVis(Window? w, bool show)
             {
-                if (_controller.Config.ShowRecentWidget) { if (!_leftRecent.IsVisible) _leftRecent.Show(); }
-                else { if (_leftRecent.IsVisible) _leftRecent.Hide(); }
+                if (w == null) return;
+                if (show) { if (!w.IsVisible) w.Show(); }
+                else { if (w.IsVisible) w.Hide(); }
             }
-            if (_leftMost != null)
+
+            SyncVis(_leftRecent, _controller.Config.ShowRecentWidget);
+            SyncVis(_leftMost, _controller.Config.ShowMostWidget);
+            SyncVis(_clockWeather, _controller.Config.ShowClockWeatherWidget);
+            SyncVis(_audioVisualizer, _controller.Config.ShowAudioVisualizerWidget);
+            SyncVis(_telemetryHud, _controller.Config.ShowTelemetryWidget);
+            if (_settings != null && _settings.IsVisible)
             {
-                if (_controller.Config.ShowMostWidget) { if (!_leftMost.IsVisible) _leftMost.Show(); }
-                else { if (_leftMost.IsVisible) _leftMost.Hide(); }
+                DesktopWindowPin.TuckWidgetsBehind(_settings);
             }
         });
     }
@@ -181,7 +209,9 @@ public partial class App : System.Windows.Application
         _taskbarService.Configure(
             _controller.Config.EnableTaskbarTransparency,
             _controller.Config.TaskbarMode,
-            _controller.Config.TaskbarDarkOnMaximize);
+            _controller.Config.TaskbarDarkOnMaximize,
+            _controller.Config.TaskbarUseXamlTap,
+            _controller.Config.TaskbarAdaptiveSampling);
     }
 
     private void OpenSettingsWindow()
@@ -189,32 +219,54 @@ public partial class App : System.Windows.Application
         if (_controller == null) return;
         if (_settings != null && _settings.IsVisible)
         {
+            if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
             _settings.Activate();
+            DesktopWindowPin.BringAboveWidgets(_settings);
             return;
         }
         _settings = new SettingsWindow(_controller, ResetWidgetPositions);
         _settings.Closed += (_, _) => _settings = null;
         _settings.Show();
+        _settings.Activate();
+        DesktopWindowPin.BringAboveWidgets(_settings);
     }
 
     private void ResetWidgetPositions()
     {
         if (_controller == null) return;
         var wa = SystemParameters.WorkArea;
+        var preset = ThemeManager.GetActive(_controller.Config);
+        var layout = ThemeManager.ComputeLayout(preset.LayoutStyle, wa);
 
-        _controller.Config.LeftSystemPos.Left = wa.Left + 20;
-        _controller.Config.LeftSystemPos.Top = wa.Top + 32;
-        _controller.Config.LeftRecentPos.Left = wa.Left + 20;
-        _controller.Config.LeftRecentPos.Top = wa.Top + 208;
-        _controller.Config.LeftMostPos.Left = wa.Left + 20;
-        _controller.Config.LeftMostPos.Top = wa.Top + 388;
-        _controller.Config.RightHubPos.Left = Math.Max(300, wa.Right - 248 - 20);
-        _controller.Config.RightHubPos.Top = wa.Top + 32;
+        _controller.Config.LeftSystemPos.Left = layout.LeftSystem.X;
+        _controller.Config.LeftSystemPos.Top = layout.LeftSystem.Y;
+        _controller.Config.LeftSystemPos.HasCustomPosition = false;
+        _controller.Config.LeftRecentPos.Left = layout.LeftRecent.X;
+        _controller.Config.LeftRecentPos.Top = layout.LeftRecent.Y;
+        _controller.Config.LeftRecentPos.HasCustomPosition = false;
+        _controller.Config.LeftMostPos.Left = layout.LeftMost.X;
+        _controller.Config.LeftMostPos.Top = layout.LeftMost.Y;
+        _controller.Config.LeftMostPos.HasCustomPosition = false;
+        _controller.Config.RightHubPos.Left = layout.RightHub.X;
+        _controller.Config.RightHubPos.Top = layout.RightHub.Y;
+        _controller.Config.RightHubPos.HasCustomPosition = false;
+        _controller.Config.ClockWeatherPos.Left = layout.ClockWeather.X;
+        _controller.Config.ClockWeatherPos.Top = layout.ClockWeather.Y;
+        _controller.Config.ClockWeatherPos.HasCustomPosition = false;
+        _controller.Config.AudioVisualizerPos.Left = layout.AudioVisualizer.X;
+        _controller.Config.AudioVisualizerPos.Top = layout.AudioVisualizer.Y;
+        _controller.Config.AudioVisualizerPos.HasCustomPosition = false;
+        _controller.Config.TelemetryPos.Left = layout.Telemetry.X;
+        _controller.Config.TelemetryPos.Top = layout.Telemetry.Y;
+        _controller.Config.TelemetryPos.HasCustomPosition = false;
 
-        if (_leftSystem != null) { _leftSystem.Left = _controller.Config.LeftSystemPos.Left; _leftSystem.Top = _controller.Config.LeftSystemPos.Top; }
-        if (_leftRecent != null) { _leftRecent.Left = _controller.Config.LeftRecentPos.Left; _leftRecent.Top = _controller.Config.LeftRecentPos.Top; }
-        if (_leftMost != null) { _leftMost.Left = _controller.Config.LeftMostPos.Left; _leftMost.Top = _controller.Config.LeftMostPos.Top; }
-        if (_rightHub != null) { _rightHub.Left = _controller.Config.RightHubPos.Left; _rightHub.Top = _controller.Config.RightHubPos.Top; }
+        if (_leftSystem != null) { _leftSystem.Left = layout.LeftSystem.X; _leftSystem.Top = layout.LeftSystem.Y; WidgetWindowHelper.ClampToWorkArea(_leftSystem); }
+        if (_leftRecent != null) { _leftRecent.Left = layout.LeftRecent.X; _leftRecent.Top = layout.LeftRecent.Y; WidgetWindowHelper.ClampToWorkArea(_leftRecent); }
+        if (_leftMost != null) { _leftMost.Left = layout.LeftMost.X; _leftMost.Top = layout.LeftMost.Y; WidgetWindowHelper.ClampToWorkArea(_leftMost); }
+        if (_rightHub != null) { _rightHub.Left = layout.RightHub.X; _rightHub.Top = layout.RightHub.Y; WidgetWindowHelper.ClampToWorkArea(_rightHub); }
+        if (_clockWeather != null) { _clockWeather.Left = layout.ClockWeather.X; _clockWeather.Top = layout.ClockWeather.Y; WidgetWindowHelper.ClampToWorkArea(_clockWeather); }
+        if (_audioVisualizer != null) { _audioVisualizer.Left = layout.AudioVisualizer.X; _audioVisualizer.Top = layout.AudioVisualizer.Y; WidgetWindowHelper.ClampToWorkArea(_audioVisualizer); }
+        if (_telemetryHud != null) { _telemetryHud.Left = layout.Telemetry.X; _telemetryHud.Top = layout.Telemetry.Y; WidgetWindowHelper.ClampToWorkArea(_telemetryHud); }
         _controller.ConfigService.Save();
     }
 
@@ -228,15 +280,15 @@ public partial class App : System.Windows.Application
         };
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add("🔍 全局秒搜 (Alt + Space)", null, (_, _) => Dispatcher.Invoke(() => _search?.OpenAndFocus()));
-        menu.Items.Add("✨ 整理桌面新文件", null, (_, _) => Dispatcher.Invoke(() => _controller?.RunTidyDesktop(true)));
-        menu.Items.Add("🪟 切换任务栏透明", null, (_, _) => Dispatcher.Invoke(() =>
+        menu.Items.Add("全局秒搜 (Alt + Space)", null, (_, _) => Dispatcher.Invoke(() => _search?.OpenAndFocus()));
+        menu.Items.Add("整理桌面新文件", null, (_, _) => Dispatcher.Invoke(() => _controller?.RunTidyDesktop(true)));
+        menu.Items.Add("切换任务栏透明", null, (_, _) => Dispatcher.Invoke(() =>
         {
             if (_controller == null) return;
             _controller.Config.EnableTaskbarTransparency = !_controller.Config.EnableTaskbarTransparency;
             _controller.NotifyConfigUpdated();
         }));
-        menu.Items.Add("👁️ 切换桌面图标显示/隐藏", null, (_, _) => Dispatcher.Invoke(() =>
+        menu.Items.Add("切换桌面图标显示/隐藏", null, (_, _) => Dispatcher.Invoke(() =>
         {
             if (_controller == null) return;
             _controller.Config.HideDesktopIcons = !_controller.Config.HideDesktopIcons;
@@ -244,7 +296,26 @@ public partial class App : System.Windows.Application
             DesktopIconsHelper.SetDesktopIconsVisible(!_controller.Config.HideDesktopIcons);
             _controller.NotifyConfigUpdated();
         }));
-        menu.Items.Add("⚙ 设置与分类定制中心", null, (_, _) => Dispatcher.Invoke(OpenSettingsWindow));
+        var lockItem = new ToolStripMenuItem("锁定挂件位置")
+        {
+            Checked = _controller?.Config.LockWidgetPositions ?? true
+        };
+        lockItem.Click += (_, _) => Dispatcher.Invoke(() =>
+        {
+            if (_controller == null) return;
+            _controller.Config.LockWidgetPositions = !_controller.Config.LockWidgetPositions;
+            lockItem.Checked = _controller.Config.LockWidgetPositions;
+            _controller.NotifyConfigUpdated();
+            _controller.PostStatusNotice(_controller.Config.LockWidgetPositions
+                ? "已锁定挂件位置（按住 Alt + 左键可微调）"
+                : "已解锁挂件位置");
+        });
+        menu.Opening += (_, _) =>
+        {
+            if (_controller != null) lockItem.Checked = _controller.Config.LockWidgetPositions;
+        };
+        menu.Items.Add(lockItem);
+        menu.Items.Add("打开设置", null, (_, _) => Dispatcher.Invoke(OpenSettingsWindow));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出 AuroraDesk", null, (_, _) => Dispatcher.Invoke(Shutdown));
 
@@ -276,6 +347,10 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         _appLifetime.Cancel();
+        try { _audioVisualizer?.Close(); } catch { }
+        try { _telemetryHud?.Close(); } catch { }
+        try { _clockWeather?.Close(); } catch { }
+        DesktopWindowPin.ShutdownHooks();
         _taskbarService?.Dispose();
         _hotkey?.Dispose();
         if (_trayIcon != null)

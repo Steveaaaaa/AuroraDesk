@@ -22,6 +22,7 @@ public sealed class AppController
     public UsageStatsService UsageStats { get; }
     public ClassifierService Classifier { get; }
     public SearchService Search { get; }
+    public DiskFileIndexService DiskIndex { get; }
     public BackupRestoreService BackupRestore { get; }
     public DesktopCategoryIndex DesktopCategories { get; }
 
@@ -29,15 +30,23 @@ public sealed class AppController
 
     public event Action? ConfigChanged;
     public event Action? DesktopItemsChanged;
+    public event Action<string>? StatusNotice;
     public event Action<double?>? StorageAppearanceChanged;
     public event Action<string, string, bool>? OpenDrawerRequested;
     public event Action<string>? CloseDrawerIfMatchesRequested;
     public event Action? OpenSettingsRequested;
     public event Action? OpenSearchRequested;
+    public event Action? ThemeLayoutRequested;
 
     private FileSystemWatcher? _desktopWatcher;
+    private FileSystemWatcher? _publicDesktopWatcher;
+    private FileSystemWatcher? _hubWatcher;
     private System.Threading.Timer? _watcherDebounce;
+    private System.Threading.Timer? _hubDebounce;
+    private System.Threading.Timer? _retryTimer;
+    private int _retryAttempts;
     private readonly string _desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    private readonly string _publicDesktopPath = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
 
     public AppController()
     {
@@ -50,13 +59,21 @@ public sealed class AppController
         ConfigService = new ConfigService(configDir, DataDir);
         UsageStats = new UsageStatsService(DataDir);
         Classifier = new ClassifierService();
-        DesktopCategories = new DesktopCategoryIndex(_desktopPath, Classifier);
+        DesktopCategories = new DesktopCategoryIndex(_desktopPath, Classifier, _publicDesktopPath);
+        DiskIndex = new DiskFileIndexService(DataDir);
         Search = new SearchService();
+        Search.AttachDiskIndex(DiskIndex);
         BackupRestore = new BackupRestoreService(BackupDir);
 
         ConfigService.EnsureCategoryFolders();
         ExtractSystemIconsAsync();
-        RefreshDesktopIndex();
+        _ = System.Threading.Tasks.Task.Run(() =>
+        {
+            DesktopCategories.Refresh(Config);
+            Search.RebuildIndex(Config, DesktopCategories);
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() => DesktopItemsChanged?.Invoke()));
+        });
+        DiskIndex.StartBackgroundIndexing();
     }
 
     private void ExtractSystemIconsAsync()
@@ -78,6 +95,20 @@ public sealed class AppController
     public void RequestCloseDrawerIfMatches(string folderPath) => CloseDrawerIfMatchesRequested?.Invoke(folderPath);
     public void RequestSettings() => OpenSettingsRequested?.Invoke();
     public void RequestSearch() => OpenSearchRequested?.Invoke();
+    public void RequestThemeLayout() => ThemeLayoutRequested?.Invoke();
+
+    public void ApplyThemePreset(string themeId, bool applyRecommendedLayout)
+    {
+        var preset = ThemeCatalog.GetById(themeId);
+        Config.ThemeId = preset.Id;
+        Config.AccentColorHex = preset.DefaultAccentHex;
+        Config.GlassOpacity = preset.DefaultGlassOpacity;
+        NotifyConfigUpdated();
+        if (applyRecommendedLayout)
+        {
+            RequestThemeLayout();
+        }
+    }
 
     public void NotifyConfigUpdated()
     {
@@ -92,13 +123,86 @@ public sealed class AppController
     private void RefreshDesktopIndex()
     {
         DesktopCategories.Refresh(Config);
-        Search.RebuildIndex(Config, DesktopCategories);
+        _ = System.Threading.Tasks.Task.Run(() => Search.RebuildIndex(Config, DesktopCategories));
     }
 
     public void NotifyFilesChanged()
     {
         RefreshDesktopIndex();
         DesktopItemsChanged?.Invoke();
+    }
+
+    public void PostStatusNotice(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message)) StatusNotice?.Invoke(message);
+    }
+
+    public bool MoveItemToCategory(string itemPath, string targetFolderName, out string statusMessage)
+    {
+        statusMessage = "";
+        if (string.IsNullOrWhiteSpace(itemPath) || string.IsNullOrWhiteSpace(targetFolderName))
+            return false;
+
+        string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(itemPath));
+        bool isVirtual = DesktopCategories.IsVirtualEntry(normalized);
+
+        if (isVirtual || Config.KeepDesktopFilesInPlace)
+        {
+            DesktopCategoryIndex.SetCategoryOverride(Config, normalized, targetFolderName);
+            ClassifierService.LearnFromManualMove(Config, normalized, targetFolderName);
+            ConfigService.Save();
+            NotifyFilesChanged();
+            string catTitle = Config.Categories.Find(c => string.Equals(c.FolderName, targetFolderName, StringComparison.OrdinalIgnoreCase))?.Title ?? targetFolderName;
+            statusMessage = $"已归类到「{catTitle}」";
+            PostStatusNotice(statusMessage);
+            return true;
+        }
+
+        string destDir = Path.Combine(Config.DesktopHubPath, targetFolderName);
+        try
+        {
+            if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
+            string name = Path.GetFileName(normalized);
+            string dst = Path.Combine(destDir, name);
+            if (string.Equals(normalized, dst, StringComparison.OrdinalIgnoreCase)) return false;
+
+            if (File.Exists(dst) || Directory.Exists(dst))
+            {
+                bool isDir = Directory.Exists(normalized);
+                string stem = isDir ? name : Path.GetFileNameWithoutExtension(name);
+                string ext = isDir ? "" : Path.GetExtension(name);
+                for (int suffix = 2; File.Exists(dst) || Directory.Exists(dst); suffix++)
+                    dst = Path.Combine(destDir, $"{stem} ({suffix}){ext}");
+            }
+
+            bool movingDir = Directory.Exists(normalized);
+            if (movingDir) Directory.Move(normalized, dst);
+            else if (File.Exists(normalized)) File.Move(normalized, dst);
+            else return false;
+
+            UsageStats.UpdateItemPath(normalized, dst);
+            if (movingDir) UsageStats.UpdateFolderPrefix(normalized, dst);
+            ClassifierService.LearnFromManualMove(Config, dst, targetFolderName);
+            ConfigService.Save();
+            NotifyFilesChanged();
+            string catTitle = Config.Categories.Find(c => string.Equals(c.FolderName, targetFolderName, StringComparison.OrdinalIgnoreCase))?.Title ?? targetFolderName;
+            statusMessage = $"已移动到「{catTitle}」";
+            PostStatusNotice(statusMessage);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            statusMessage = "移动失败，文件可能正被占用。";
+            return false;
+        }
+    }
+
+    public void HideDesktopItem(string itemPath)
+    {
+        DesktopCategoryIndex.HideItem(Config, itemPath);
+        ConfigService.Save();
+        NotifyFilesChanged();
+        PostStatusNotice("已从收纳盒隐藏（原件未删除）");
     }
 
     public void SaveStorageAppearance()
@@ -177,39 +281,82 @@ public sealed class AppController
     public int RunTidyDesktop(bool showNotice)
     {
         bool keepInPlace = Config.KeepDesktopFilesInPlace;
-        int count = keepInPlace ? 0 : BackupRestore.TidyDesktop(Config, Classifier);
-        if (keepInPlace || count > 0)
+        var result = keepInPlace
+            ? new TidyResult(0, 0)
+            : BackupRestore.TidyDesktopDetailed(Config, Classifier, includePublicDesktop: false, onMoved: (src, dst) =>
+            {
+                UsageStats.UpdateItemPath(src, dst);
+                if (Directory.Exists(dst)) UsageStats.UpdateFolderPrefix(src, dst);
+            });
+
+        RefreshDesktopIndex();
+        DesktopItemsChanged?.Invoke();
+
+        if (!keepInPlace && result.SkippedLockedCount > 0)
         {
-            RefreshDesktopIndex();
-            DesktopItemsChanged?.Invoke();
+            ScheduleLockedRetry();
         }
-        if (keepInPlace) count = DesktopCategories.Count;
+        else
+        {
+            _retryAttempts = 0;
+        }
+
+        int count = keepInPlace ? DesktopCategories.Count : result.MovedCount;
+        string message = keepInPlace
+            ? $"已刷新 {count} 个桌面项目分类"
+            : result.MovedCount > 0
+                ? (result.SkippedLockedCount > 0
+                    ? $"已归档 {result.MovedCount} 项，{result.SkippedLockedCount} 项正在写入将稍后重试"
+                    : $"已智能归档 {result.MovedCount} 个桌面新文件")
+                : (result.SkippedLockedCount > 0
+                    ? $"有 {result.SkippedLockedCount} 项文件正被占用，稍后将自动重试"
+                    : "桌面已整洁，没有待整理的新文件");
+
         if (showNotice)
         {
-            string message = keepInPlace
-                ? $"已刷新 {count} 个桌面项目的分类，文件仍在原处。"
-                : count > 0 ? $"已智能归档 {count} 个桌面新文件至收纳工作台！" : "当前桌面已经干干净净，没有待整理的新文件。";
-            System.Windows.MessageBox.Show(
-                message,
-                "AuroraDesk · 智能整理",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            PostStatusNotice(message);
         }
         return count;
+    }
+
+    private void ScheduleLockedRetry()
+    {
+        if (_retryAttempts >= 3) return;
+        int delayMs = _retryAttempts switch
+        {
+            0 => 5000,
+            1 => 12000,
+            _ => 25000
+        };
+        _retryAttempts++;
+        _retryTimer ??= new System.Threading.Timer(_ =>
+        {
+            _ = System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!Config.KeepDesktopFilesInPlace && Config.AutoTidyDesktop)
+                    RunTidyDesktop(showNotice: false);
+            }));
+        }, null, delayMs, Timeout.Infinite);
+        _retryTimer.Change(delayMs, Timeout.Infinite);
     }
 
     public void ApplyAutostart(bool enable)
     {
         try
         {
-            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
             if (key == null) return;
             string? exe = Environment.ProcessPath;
+            string? existing = key.GetValue("AuroraDesk") as string;
             if (enable && !string.IsNullOrEmpty(exe))
             {
-                key.SetValue("AuroraDesk", $"\"{exe}\"");
+                string desired = $"\"{exe}\"";
+                if (!string.Equals(existing, desired, StringComparison.OrdinalIgnoreCase))
+                {
+                    key.SetValue("AuroraDesk", desired);
+                }
             }
-            else
+            else if (existing != null)
             {
                 key.DeleteValue("AuroraDesk", false);
             }
@@ -221,18 +368,52 @@ public sealed class AppController
     {
         _desktopWatcher?.Dispose();
         _desktopWatcher = null;
+        _publicDesktopWatcher?.Dispose();
+        _publicDesktopWatcher = null;
+        _hubWatcher?.Dispose();
+        _hubWatcher = null;
         _watcherDebounce?.Change(Timeout.Infinite, Timeout.Infinite);
+        _hubDebounce?.Change(Timeout.Infinite, Timeout.Infinite);
 
-        if ((!Config.AutoTidyDesktop && !Config.KeepDesktopFilesInPlace) || !Directory.Exists(_desktopPath)) return;
-
-        _desktopWatcher = new FileSystemWatcher(_desktopPath)
+        if ((Config.AutoTidyDesktop || Config.KeepDesktopFilesInPlace) && Directory.Exists(_desktopPath))
         {
-            IncludeSubdirectories = false
-        };
-        _desktopWatcher.Created += (_, _) => ScheduleAutoTidy();
-        _desktopWatcher.Renamed += (_, _) => ScheduleAutoTidy();
-        if (Config.KeepDesktopFilesInPlace) _desktopWatcher.Deleted += (_, _) => ScheduleAutoTidy();
-        _desktopWatcher.EnableRaisingEvents = true;
+            _desktopWatcher = CreateSafeWatcher(_desktopPath, includeSubdirectories: false, ScheduleAutoTidy);
+        }
+
+        if (Config.IncludePublicDesktop &&
+            !string.IsNullOrWhiteSpace(_publicDesktopPath) &&
+            !string.Equals(_publicDesktopPath, _desktopPath, StringComparison.OrdinalIgnoreCase) &&
+            Directory.Exists(_publicDesktopPath))
+        {
+            _publicDesktopWatcher = CreateSafeWatcher(_publicDesktopPath, includeSubdirectories: false, ScheduleHubRefresh);
+        }
+
+        if (!string.IsNullOrWhiteSpace(Config.DesktopHubPath) && Directory.Exists(Config.DesktopHubPath))
+        {
+            _hubWatcher = CreateSafeWatcher(Config.DesktopHubPath, includeSubdirectories: true, ScheduleHubRefresh);
+        }
+    }
+
+    private static FileSystemWatcher? CreateSafeWatcher(string path, bool includeSubdirectories, Action onChanged)
+    {
+        try
+        {
+            var watcher = new FileSystemWatcher(path)
+            {
+                IncludeSubdirectories = includeSubdirectories,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Attributes
+            };
+            watcher.Created += (_, _) => onChanged();
+            watcher.Renamed += (_, _) => onChanged();
+            watcher.Deleted += (_, _) => onChanged();
+            watcher.Error += (_, _) => onChanged();
+            watcher.EnableRaisingEvents = true;
+            return watcher;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void ScheduleAutoTidy()
@@ -243,14 +424,28 @@ public sealed class AppController
             {
                 if (Config.KeepDesktopFilesInPlace || Config.AutoTidyDesktop) RunTidyDesktop(showNotice: false);
             }));
-        }, null, 2500, Timeout.Infinite);
-        _watcherDebounce.Change(2500, Timeout.Infinite);
+        }, null, 3500, Timeout.Infinite);
+        _watcherDebounce.Change(3500, Timeout.Infinite);
+    }
+
+    private void ScheduleHubRefresh()
+    {
+        _hubDebounce ??= new System.Threading.Timer(_ =>
+        {
+            _ = System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(NotifyFilesChanged));
+        }, null, 450, Timeout.Infinite);
+        _hubDebounce.Change(450, Timeout.Infinite);
     }
 
     public void ShutdownCleanup()
     {
         _desktopWatcher?.Dispose();
+        _publicDesktopWatcher?.Dispose();
+        _hubWatcher?.Dispose();
         _watcherDebounce?.Dispose();
+        _hubDebounce?.Dispose();
+        _retryTimer?.Dispose();
+        DiskIndex.Dispose();
         UsageStats.Flush();
         ConfigService.Save();
     }

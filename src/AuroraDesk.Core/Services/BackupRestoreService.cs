@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using AuroraDesk.Core.Helpers;
 using AuroraDesk.Core.Models;
 
 namespace AuroraDesk.Core.Services;
+
+public sealed record TidyResult(int MovedCount, int SkippedLockedCount);
 
 public sealed class BackupRestoreService
 {
@@ -18,26 +21,53 @@ public sealed class BackupRestoreService
         _historyPath = Path.Combine(backupDir, "move_history.json");
     }
 
-    public int TidyDesktop(AppConfig config, ClassifierService classifier, bool includePublicDesktop = false)
-    {
-        if (config.KeepDesktopFilesInPlace) return 0;
+    public int TidyDesktop(AppConfig config, ClassifierService classifier, bool includePublicDesktop = false) =>
+        TidyDesktopDetailed(config, classifier, includePublicDesktop).MovedCount;
 
-        var sources = new List<string> { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
+    public TidyResult TidyDesktopDetailed(
+        AppConfig config,
+        ClassifierService classifier,
+        bool includePublicDesktop = false,
+        string? desktopOverride = null,
+        Action<string, string>? onMoved = null)
+    {
+        if (config.KeepDesktopFilesInPlace) return new TidyResult(0, 0);
+
+        var sources = new List<string> { desktopOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
         if (includePublicDesktop) sources.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
+
+        string hubPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(config.DesktopHubPath));
+        string appBasePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
 
         var history = LoadHistory();
         int moved = 0;
+        int skippedLocked = 0;
 
         foreach (var srcDir in sources)
         {
             if (!Directory.Exists(srcDir)) continue;
-            foreach (var entry in Directory.GetFileSystemEntries(srcDir))
-            {
-                string name = Path.GetFileName(entry);
-                if (string.Equals(name, "desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
+            string[] entries;
+            try { entries = Directory.GetFileSystemEntries(srcDir); }
+            catch (IOException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
 
-                // Don't move AuroraDesk's own folders if user accidentally put them on desktop
-                string catFolder = classifier.ClassifyItem(entry, config);
+            foreach (var entry in entries)
+            {
+                string normalizedEntry = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry));
+                if (!CategoryEntryHelper.IsVisibleEntry(normalizedEntry)) continue;
+
+                // Protect DesktopHub and AuroraDesk's own directory (or any parent containing them) from self-moving
+                if (IsSameOrAncestor(normalizedEntry, hubPath) || IsSameOrAncestor(normalizedEntry, appBasePath))
+                    continue;
+
+                if (File.Exists(normalizedEntry) && !IsFileReadyForMove(normalizedEntry))
+                {
+                    skippedLocked++;
+                    continue;
+                }
+
+                string name = Path.GetFileName(normalizedEntry);
+                string catFolder = classifier.ClassifyItem(normalizedEntry, config);
                 string destDir = Path.Combine(config.DesktopHubPath, catFolder);
                 if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
 
@@ -51,23 +81,42 @@ public sealed class BackupRestoreService
 
                 try
                 {
-                    if (Directory.Exists(entry)) Directory.Move(entry, destPath);
-                    else File.Move(entry, destPath);
+                    if (Directory.Exists(normalizedEntry)) Directory.Move(normalizedEntry, destPath);
+                    else File.Move(normalizedEntry, destPath);
 
                     history.Add(new MoveHistoryItem
                     {
-                        OriginalPath = entry,
+                        OriginalPath = normalizedEntry,
                         MovedToPath = destPath,
                         Timestamp = DateTime.Now.ToString("o")
                     });
+                    onMoved?.Invoke(normalizedEntry, destPath);
                     moved++;
                 }
-                catch { }
+                catch (IOException) { skippedLocked++; }
+                catch (UnauthorizedAccessException) { skippedLocked++; }
             }
         }
 
         if (moved > 0) SaveHistory(history);
-        return moved;
+        return new TidyResult(moved, skippedLocked);
+    }
+
+    private static bool IsSameOrAncestor(string candidate, string protectedPath)
+    {
+        if (string.Equals(candidate, protectedPath, StringComparison.OrdinalIgnoreCase)) return true;
+        return protectedPath.StartsWith(candidate + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsFileReadyForMove(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     public int RestoreAll()

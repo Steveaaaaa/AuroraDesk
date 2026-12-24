@@ -121,18 +121,21 @@ public sealed class CategoryEditDialog : Window
             Orientation = System.Windows.Controls.Orientation.Horizontal,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right
         };
-        var btnCancel = new System.Windows.Controls.Button { Content = "取消", Width = 72, Height = 28, Margin = new Thickness(0, 0, 8, 0) };
+        var btnCancel = new System.Windows.Controls.Button
+        {
+            Content = "取消",
+            Width = 76,
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)System.Windows.Application.Current.FindResource("DarkButton")
+        };
         btnCancel.Click += (_, _) => { DialogResult = false; Close(); };
 
         var btnOk = new System.Windows.Controls.Button
         {
             Content = "确定",
-            Width = 84,
-            Height = 28,
+            Width = 88,
             IsDefault = true,
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(124, 58, 237)),
-            Foreground = System.Windows.Media.Brushes.White,
-            BorderThickness = new Thickness(0)
+            Style = (Style)System.Windows.Application.Current.FindResource("AccentButton")
         };
         btnOk.Click += (_, _) =>
         {

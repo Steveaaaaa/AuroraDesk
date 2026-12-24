@@ -1,9 +1,9 @@
 <Window x:Class="AuroraDesk.App.Windows.LeftMostWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="220" Height="168" Title="最多使用"
+        Width="222" Height="168" Title="常用排行"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False">
-    <Border x:Name="RootBorder" CornerRadius="16" BorderBrush="#33FFFFFF" BorderThickness="1" Padding="12,10">
+    <Border x:Name="RootBorder" CornerRadius="16" BorderBrush="{DynamicResource GlassWindowBorderBrush}" BorderThickness="1" Padding="12,10">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="24"/>
@@ -12,10 +12,12 @@
 
             <Grid Grid.Row="0" Background="Transparent" Cursor="SizeAll" MouseLeftButtonDown="Header_MouseLeftButtonDown">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="3" Height="13" CornerRadius="1.5" Background="#34D399" Margin="0,0,7,0"/>
-                    <TextBlock Text="最多使用" Foreground="#F8FAFC" FontSize="12" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI"/>
+                    <Border x:Name="AccentBar" Width="3" Height="13" CornerRadius="1.5" Background="#34D399" Margin="0,0,7,0"/>
+                    <TextBlock x:Name="HeaderTitleText" Text="常用排行" Foreground="#F8FAFC" FontSize="12" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI"
+                               Effect="{DynamicResource TextLegibilityShadow}"/>
                 </StackPanel>
-                <TextBlock Text="次数排行" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#99A7F3D0" FontSize="10" FontFamily="Microsoft YaHei UI"/>
+                <TextBlock x:Name="DragGlyph" Text="&#xE76F;" Style="{StaticResource FluentIconText}" HorizontalAlignment="Right"
+                           Foreground="#66CBD5E1" FontSize="10" ToolTip="按住标题栏可拖动位置"/>
             </Grid>
 
             <UniformGrid x:Name="SlotsGrid" Grid.Row="1" Columns="4" Rows="2" Margin="0,6,0,0"/>

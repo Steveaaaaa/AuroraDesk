@@ -133,12 +133,12 @@ internal sealed class StorageOpacityController
             _enabled = false;
             _delay.Stop();
             SetOpacity(1);
-            _hub.Background = WidgetWindowHelper.CreateGlassTint(config.GlassOpacity, config.AccentColorHex);
-            _drawer.Background = WidgetWindowHelper.CreateGlassTint(Math.Min(0.85, config.GlassOpacity + 0.18), config.AccentColorHex);
+            _hub.Background = ThemeManager.CreatePanelBackground(config);
+            _drawer.Background = ThemeManager.CreatePanelBackground(config, Math.Min(0.88, config.GlassOpacity + 0.16));
             return;
         }
 
-        var color = WidgetWindowHelper.CreateGlassTint(1, config.AccentColorHex).Color;
+        var color = ThemeManager.GetPanelBaseColor(config);
         color.A = byte.MaxValue;
         _brush.Color = color;
 

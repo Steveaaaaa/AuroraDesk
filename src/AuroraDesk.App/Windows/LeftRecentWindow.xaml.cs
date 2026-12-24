@@ -31,8 +31,11 @@ public partial class LeftRecentWindow : Window
 
     public void RefreshUI()
     {
-        RootBorder.Background = WidgetWindowHelper.CreateGlassTint(_controller.Config.GlassOpacity, _controller.Config.AccentColorHex);
-        AccentBar.Background = WidgetWindowHelper.ParseBrush(_controller.Config.AccentColorHex);
+        var cfg = _controller.Config;
+        var preset = ThemeManager.GetActive(cfg);
+        ThemeManager.ApplyPanelChrome(RootBorder, cfg);
+        ThemeManager.StyleHeader(AccentBar, HeaderTitleText, cfg);
+        DragGlyph.Foreground = ThemeManager.CreateBrush(preset.TextMutedHex);
         RefreshSlots();
     }
 
@@ -40,6 +43,10 @@ public partial class LeftRecentWindow : Window
     {
         SlotsGrid.Children.Clear();
         var items = _controller.UsageStats.GetRecent(_controller.Config.RecentSlots);
+        var preset = ThemeManager.GetActive(_controller.Config);
+        var cardRadius = new CornerRadius(Math.Max(2, preset.CardCornerRadius - 2));
+        var labelBrush = ThemeManager.CreateBrush(preset.TextPrimaryHex);
+        var bodyFont = ThemeManager.CreateFont(preset.BodyFont);
 
         for (int i = 0; i < 8; i++)
         {
@@ -53,6 +60,7 @@ public partial class LeftRecentWindow : Window
                 var card = new Border
                 {
                     Style = (Style)FindResource("GlassCardBtn"),
+                    CornerRadius = cardRadius,
                     Margin = new Thickness(2.5),
                     Padding = new Thickness(2, 5, 2, 4),
                     ToolTip = $"{entry.Name} · 最近使用 {timeStr}"
@@ -70,9 +78,9 @@ public partial class LeftRecentWindow : Window
                 stack.Children.Add(new TextBlock
                 {
                     Text = entry.Name,
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(236, 238, 248)),
+                    Foreground = labelBrush,
                     FontSize = 9.5,
-                    FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
+                    FontFamily = bodyFont,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
                     Margin = new Thickness(2, 3, 2, 0)
@@ -104,10 +112,14 @@ public partial class LeftRecentWindow : Window
             {
                 SlotsGrid.Children.Add(new Border
                 {
-                    Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(26, 20, 22, 34)),
-                    BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(20, 255, 255, 255)),
+                    Background = preset.IsLightTheme
+                        ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(24, 30, 32, 34))
+                        : new SolidColorBrush(System.Windows.Media.Color.FromArgb(26, 20, 22, 34)),
+                    BorderBrush = preset.IsLightTheme
+                        ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(28, 30, 32, 34))
+                        : new SolidColorBrush(System.Windows.Media.Color.FromArgb(22, 255, 255, 255)),
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(10),
+                    CornerRadius = cardRadius,
                     Margin = new Thickness(2.5),
                     ToolTip = "点击收纳箱应用后自动填充"
                 });
@@ -117,6 +129,6 @@ public partial class LeftRecentWindow : Window
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        WidgetWindowHelper.EnableDragMove(this, e, _controller.Config.LeftRecentPos, () => _controller.ConfigService.Save());
+        WidgetWindowHelper.EnableDragMove(this, e, _controller.Config.LeftRecentPos, () => _controller.ConfigService.Save(), _controller.Config.LockWidgetPositions);
     }
 }

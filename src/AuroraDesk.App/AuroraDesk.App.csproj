@@ -9,7 +9,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>AuroraDesk</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
+    <Product>AuroraDesk Desktop Workspace</Product>
+    <AssemblyTitle>AuroraDesk</AssemblyTitle>
+    <Description>Windows desktop organizer, quick launcher, and glass workspace utility.</Description>
+    <Company>AuroraDesk Open Source</Company>
+    <Authors>Steveaaaaa and Xiaoleng</Authors>
+    <Copyright>Copyright (c) 2026 AuroraDesk Contributors</Copyright>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\AuroraDesk.Core\AuroraDesk.Core.csproj" />
