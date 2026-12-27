@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using AuroraDesk.Core.Models;
 using AuroraDesk.Native;
+using Microsoft.Win32;
 
 namespace AuroraDesk.App.Helpers;
 
@@ -38,6 +39,16 @@ public static class WidgetWindowHelper
         };
 
         win.DpiChanged += (_, _) => ClampToWorkArea(win);
+
+        EventHandler onDisplayChanged = (_, _) =>
+        {
+            win.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (win.IsLoaded) ClampToWorkArea(win);
+            }));
+        };
+        SystemEvents.DisplaySettingsChanged += onDisplayChanged;
+        win.Closed += (_, _) => SystemEvents.DisplaySettingsChanged -= onDisplayChanged;
     }
 
     public static void EnableDragMove(
@@ -69,7 +80,7 @@ public static class WidgetWindowHelper
 
     public static void ClampToWorkArea(Window win)
     {
-        var wa = SystemParameters.WorkArea;
+        Rect wa = GetWorkAreaForWindow(win);
         if (wa.Width <= 0 || wa.Height <= 0) return;
 
         double w = win.ActualWidth > 0 ? win.ActualWidth : (double.IsNaN(win.Width) ? 0 : win.Width);
@@ -79,6 +90,36 @@ public static class WidgetWindowHelper
         if (win.Top < wa.Top + 8) win.Top = wa.Top + 16;
         if (w > 0 && win.Left + w > wa.Right - 8) win.Left = Math.Max(wa.Left + 12, wa.Right - w - 16);
         if (h > 0 && win.Top + h > wa.Bottom - 8) win.Top = Math.Max(wa.Top + 12, wa.Bottom - h - 14);
+    }
+
+    private static Rect GetWorkAreaForWindow(Window win)
+    {
+        try
+        {
+            var source = PresentationSource.FromVisual(win);
+            double dpiX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+            double dpiY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            if (dpiX <= 0) dpiX = 1.0;
+            if (dpiY <= 0) dpiY = 1.0;
+
+            double w = win.ActualWidth > 0 ? win.ActualWidth : (double.IsNaN(win.Width) ? 200 : win.Width);
+            double h = win.ActualHeight > 0 ? win.ActualHeight : (double.IsNaN(win.Height) ? 150 : win.Height);
+            var centerPx = new System.Drawing.Point(
+                (int)Math.Round((win.Left + w / 2.0) * dpiX),
+                (int)Math.Round((win.Top + h / 2.0) * dpiY));
+
+            foreach (var scr in System.Windows.Forms.Screen.AllScreens)
+            {
+                if (scr.Bounds.Contains(centerPx))
+                {
+                    var b = scr.WorkingArea;
+                    return new Rect(b.Left / dpiX, b.Top / dpiY, b.Width / dpiX, b.Height / dpiY);
+                }
+            }
+        }
+        catch { }
+
+        return SystemParameters.WorkArea;
     }
 
     private static void SnapToEdges(Window win)

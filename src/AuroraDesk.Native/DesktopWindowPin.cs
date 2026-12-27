@@ -35,12 +35,16 @@ public static class DesktopWindowPin
 
     private static readonly IntPtr HWND_TOP = IntPtr.Zero;
     private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
+    private static readonly int WmTaskbarCreated = (int)RegisterWindowMessageW("TaskbarCreated");
+
+    public static event Action? ExplorerRestarted;
 
     private static readonly object Sync = new();
     private static readonly List<IntPtr> PinnedHwnds = [];
     private static IntPtr _cachedDesktopHost;
     private static IntPtr _foregroundHook;
     private static WinEventDelegate? _foregroundDelegate;
+    private static long _lastExplorerRecoveryMs;
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     private delegate void WinEventDelegate(
@@ -78,6 +82,9 @@ public static class DesktopWindowPin
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessageW(string lpString);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetWinEventHook(
@@ -266,12 +273,47 @@ public static class DesktopWindowPin
         }
     }
 
+    public static void RebindAllToDesktopHost()
+    {
+        _cachedDesktopHost = IntPtr.Zero;
+        IntPtr desktopHost = GetOrFindDesktopHostWindow();
+
+        List<IntPtr> snapshot;
+        lock (Sync)
+        {
+            PinnedHwnds.RemoveAll(h => !IsWindow(h));
+            snapshot = [.. PinnedHwnds];
+        }
+
+        foreach (IntPtr h in snapshot)
+        {
+            if (desktopHost != IntPtr.Zero)
+            {
+                SetWindowLongPtr64(h, GWLP_HWNDPARENT, desktopHost);
+            }
+            if (IsIconic(h)) ShowWindow(h, SwShowNoActivate);
+            SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
+
     private static IntPtr DesktopPinWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WM_SYSCOMMAND && (wParam.ToInt32() & 0xFFF0) == SC_MINIMIZE)
         {
             handled = true;
             return IntPtr.Zero;
+        }
+
+        // Explorer.exe restarted: re-attach all desktop widgets to the new Progman and notify app to restore tray/taskbar
+        if (WmTaskbarCreated != 0 && msg == WmTaskbarCreated)
+        {
+            long now = Environment.TickCount64;
+            if (now - _lastExplorerRecoveryMs > 1200)
+            {
+                _lastExplorerRecoveryMs = now;
+                RebindAllToDesktopHost();
+                ExplorerRestarted?.Invoke();
+            }
         }
 
         return IntPtr.Zero;

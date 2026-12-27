@@ -96,13 +96,17 @@ public sealed class DiskFileIndexService : IDisposable
     private readonly List<FileSystemWatcher> _watchers = [];
     private readonly ConcurrentDictionary<string, (string Name, bool IsFolder)> _liveAdded = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _liveDeleted = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _liveDeletedPrefixes = new(StringComparer.OrdinalIgnoreCase);
 
     private IndexSnapshot _snapshot = IndexSnapshot.Empty;
     private volatile bool _isScanning;
     private volatile bool _disposed;
+    private volatile bool _cacheDirty;
     private CancellationTokenSource? _cts;
     private Timer? _refreshTimer;
     private Timer? _mergeTimer;
+    private Timer? _saveCacheTimer;
+    private Timer? _overflowRescanTimer;
 
     public int IndexedCount => Math.Max(0, Volatile.Read(ref _snapshot).Entries.Length + _liveAdded.Count - _liveDeleted.Count);
     public bool IsScanning => _isScanning;
@@ -127,6 +131,13 @@ public sealed class DiskFileIndexService : IDisposable
 
             bool loadedFromCache = TryLoadBinaryCache(ct);
             StartRealtimeWatchers();
+
+            if (loadedFromCache && !ct.IsCancellationRequested)
+            {
+                // Fast (<200ms) reconciliation of high-frequency user folders (Desktop/Downloads/Documents/Pictures)
+                // so files added or deleted while AuroraDesk was closed appear immediately without a full scan.
+                ReconcileHotFolders(ct);
+            }
 
             bool cacheIsFresh = loadedFromCache &&
                                 File.Exists(_cachePath) &&
@@ -165,6 +176,148 @@ public sealed class DiskFileIndexService : IDisposable
     }
 
     public void BuildSync(CancellationToken ct = default) => RunFullScan(ct, throttle: false);
+    public bool LoadCacheSync() => TryLoadBinaryCache(CancellationToken.None);
+
+    /// <summary>
+    /// Rapidly reconciles high-frequency user folders (Desktop, Downloads, Documents, Pictures)
+    /// against the loaded snapshot to pick up offline additions and removals in milliseconds.
+    /// </summary>
+    public int ReconcileHotFolders(CancellationToken ct = default)
+    {
+        if (_disposed || ct.IsCancellationRequested) return 0;
+
+        var hotRoots = _customRoots != null
+            ? _customRoots.Where(Directory.Exists).Select(Path.TrimEndingDirectorySeparator).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            : GetDefaultHotFolders();
+
+        if (hotRoots.Count == 0) return 0;
+
+        const int maxDepth = 3;
+        const int maxEntriesPerRoot = 4000;
+        var snap = Volatile.Read(ref _snapshot);
+        int deltaCount = 0;
+
+        foreach (string hotRoot in hotRoots)
+        {
+            if (_disposed || ct.IsCancellationRequested || !Directory.Exists(hotRoot)) break;
+
+            var actual = new Dictionary<string, (string Name, bool IsFolder)>(StringComparer.OrdinalIgnoreCase);
+            bool hitCap = false;
+
+            var stack = new Stack<(string Dir, int Depth)>();
+            stack.Push((hotRoot, 0));
+
+            while (stack.Count > 0 && !_disposed && !ct.IsCancellationRequested)
+            {
+                var (dir, depth) = stack.Pop();
+                if (depth >= maxDepth) continue;
+
+                IEnumerable<string> children;
+                try { children = Directory.EnumerateFileSystemEntries(dir); }
+                catch { continue; }
+
+                foreach (string entry in children)
+                {
+                    if (_disposed || ct.IsCancellationRequested) break;
+                    if (actual.Count >= maxEntriesPerRoot) { hitCap = true; break; }
+
+                    string rel = Path.GetRelativePath(hotRoot, entry);
+                    if (ShouldIgnorePath(entry, rel)) continue;
+
+                    string leaf = Path.GetFileName(entry);
+                    if (string.IsNullOrEmpty(leaf)) continue;
+
+                    bool isDir;
+                    try
+                    {
+                        var attrs = File.GetAttributes(entry);
+                        if ((attrs & FileAttributes.ReparsePoint) != 0) continue;
+                        isDir = (attrs & FileAttributes.Directory) != 0;
+                    }
+                    catch { continue; }
+
+                    string norm = Path.TrimEndingDirectorySeparator(entry);
+                    actual[norm] = (leaf, isDir);
+                    if (isDir) stack.Push((norm, depth + 1));
+                }
+
+                if (hitCap) break;
+            }
+
+            if (ct.IsCancellationRequested) break;
+
+            string rootPrefix = hotRoot + Path.DirectorySeparatorChar;
+            var indexedInRoot = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (ref readonly var e in snap.Entries.AsSpan())
+            {
+                string full = snap.GetFullPath(in e);
+                if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                string rel = full[rootPrefix.Length..];
+                int depth = CountPathDepth(rel);
+                if (depth > maxDepth) continue;
+
+                indexedInRoot.Add(full);
+                if (!hitCap && !actual.ContainsKey(full))
+                {
+                    _liveAdded.TryRemove(full, out _);
+                    _liveDeleted[full] = 1;
+                    deltaCount++;
+                }
+            }
+
+            foreach (var kv in actual)
+            {
+                if (!indexedInRoot.Contains(kv.Key))
+                {
+                    _liveDeleted.TryRemove(kv.Key, out _);
+                    _liveAdded[kv.Key] = kv.Value;
+                    deltaCount++;
+                }
+            }
+        }
+
+        if (deltaCount > 0)
+        {
+            MergeLiveDeltasIntoSnapshot(saveToDiskSoon: true);
+        }
+
+        return deltaCount;
+    }
+
+    private static List<string> GetDefaultHotFolders()
+    {
+        var list = new List<string>(4);
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string[] candidates =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Path.Combine(userProfile, "Downloads"),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
+        ];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string c in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(c) && Directory.Exists(c))
+            {
+                string norm = Path.TrimEndingDirectorySeparator(c);
+                if (seen.Add(norm)) list.Add(norm);
+            }
+        }
+        return list;
+    }
+
+    private static int CountPathDepth(string relativePath)
+    {
+        int depth = 1;
+        for (int i = 0; i < relativePath.Length; i++)
+        {
+            if (relativePath[i] == Path.DirectorySeparatorChar || relativePath[i] == Path.AltDirectorySeparatorChar)
+                depth++;
+        }
+        return depth;
+    }
 
     public void StartRealtimeWatchers()
     {
@@ -180,12 +333,13 @@ public sealed class DiskFileIndexService : IDisposable
                 var watcher = new FileSystemWatcher(root)
                 {
                     IncludeSubdirectories = true,
-                    InternalBufferSize = 32768,
+                    InternalBufferSize = 65536,
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
                 };
                 watcher.Created += (_, e) => OnFsCreated(e.FullPath, e.Name);
                 watcher.Deleted += (_, e) => OnFsDeleted(e.FullPath, e.Name);
                 watcher.Renamed += (_, e) => OnFsRenamed(e.OldFullPath, e.OldName, e.FullPath, e.Name);
+                watcher.Error += (_, _) => ScheduleOverflowRescan();
                 watcher.EnableRaisingEvents = true;
                 _watchers.Add(watcher);
             }
@@ -211,6 +365,23 @@ public sealed class DiskFileIndexService : IDisposable
         string sysDrive = (Environment.GetEnvironmentVariable("SystemDrive") ?? "C:").TrimEnd('\\') + "\\";
         try
         {
+            // Watch user-created top-level directories on C:\ (e.g. C:\Projects, C:\Tools) while skipping OS/Program dirs
+            foreach (string topDir in Directory.GetDirectories(sysDrive))
+            {
+                string leaf = Path.GetFileName(topDir);
+                if (string.IsNullOrEmpty(leaf) ||
+                    SkipRootFoldersOnSystemDrive.Contains(leaf) ||
+                    SkipFolderNamesAnywhere.Contains(leaf) ||
+                    leaf.Equals("Users", StringComparison.OrdinalIgnoreCase) ||
+                    leaf.StartsWith("Program Files", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                list.Add(topDir);
+            }
+        }
+        catch { }
+
+        try
+        {
             foreach (var drive in DriveInfo.GetDrives())
             {
                 if (drive.DriveType != DriveType.Fixed || !drive.IsReady) continue;
@@ -225,48 +396,270 @@ public sealed class DiskFileIndexService : IDisposable
         return list;
     }
 
+    private void ScheduleOverflowRescan()
+    {
+        if (_disposed) return;
+        _overflowRescanTimer ??= new Timer(_ =>
+        {
+            if (!_disposed && !_isScanning && _cts != null && !_cts.IsCancellationRequested)
+            {
+                RunFullScan(_cts.Token, throttle: true);
+            }
+        }, null, 15000, Timeout.Infinite);
+        _overflowRescanTimer.Change(15000, Timeout.Infinite);
+    }
+
     private void OnFsCreated(string fullPath, string? relativePath)
     {
         if (_disposed || ShouldIgnorePath(fullPath, relativePath)) return;
         string name = Path.GetFileName(fullPath);
         if (string.IsNullOrEmpty(name)) return;
         bool isDir = Directory.Exists(fullPath);
-        _liveDeleted.TryRemove(fullPath, out _);
-        _liveAdded[fullPath] = (name, isDir);
+        string normalized = Path.TrimEndingDirectorySeparator(fullPath);
+        _liveDeleted.TryRemove(normalized, out _);
+        _liveDeletedPrefixes.TryRemove(normalized + Path.DirectorySeparatorChar, out _);
+        _liveAdded[normalized] = (name, isDir);
         ScheduleDeltaMerge();
+
+        if (isDir)
+        {
+            _ = Task.Run(() => IngestDirectoryTree(normalized));
+        }
+    }
+
+    private void IngestDirectoryTree(string rootDir)
+    {
+        if (_disposed || !Directory.Exists(rootDir)) return;
+        const int maxDepth = 6;
+        const int maxPerEvent = 3000;
+        int ingested = 0;
+
+        var stack = new Stack<(string Dir, int Depth)>();
+        stack.Push((rootDir, 0));
+
+        while (stack.Count > 0 && !_disposed && ingested < maxPerEvent)
+        {
+            var (dir, depth) = stack.Pop();
+            if (depth >= maxDepth) continue;
+
+            IEnumerable<string> children;
+            try { children = Directory.EnumerateFileSystemEntries(dir); }
+            catch { continue; }
+
+            foreach (string entry in children)
+            {
+                if (_disposed || ingested >= maxPerEvent) break;
+                string rel = Path.GetRelativePath(rootDir, entry);
+                if (ShouldIgnorePath(entry, rel)) continue;
+
+                string leaf = Path.GetFileName(entry);
+                if (string.IsNullOrEmpty(leaf)) continue;
+
+                bool isDir;
+                try
+                {
+                    var attrs = File.GetAttributes(entry);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0) continue;
+                    isDir = (attrs & FileAttributes.Directory) != 0;
+                }
+                catch { continue; }
+
+                string norm = Path.TrimEndingDirectorySeparator(entry);
+                _liveDeleted.TryRemove(norm, out _);
+                _liveAdded[norm] = (leaf, isDir);
+                ingested++;
+
+                if (isDir) stack.Push((norm, depth + 1));
+            }
+        }
+
+        if (ingested > 0) ScheduleDeltaMerge();
     }
 
     private void OnFsDeleted(string fullPath, string? relativePath)
     {
         if (_disposed || ShouldIgnorePath(fullPath, relativePath)) return;
-        _liveAdded.TryRemove(fullPath, out _);
-        _liveDeleted[fullPath] = 1;
+        string normalized = Path.TrimEndingDirectorySeparator(fullPath);
+        bool wasFolder = false;
+
+        if (_liveAdded.TryRemove(normalized, out var removed))
+            wasFolder = removed.IsFolder;
+
+        string prefix = normalized + Path.DirectorySeparatorChar;
+        foreach (string key in _liveAdded.Keys)
+        {
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                _liveAdded.TryRemove(key, out _);
+                wasFolder = true;
+            }
+        }
+
+        if (!wasFolder)
+        {
+            // Check whether any indexed directory starts with or equals this path
+            var snap = Volatile.Read(ref _snapshot);
+            for (int i = 0; i < snap.Dirs.Length; i++)
+            {
+                string d = snap.Dirs[i];
+                if (string.Equals(d, normalized, StringComparison.OrdinalIgnoreCase) ||
+                    d.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    wasFolder = true;
+                    break;
+                }
+            }
+        }
+
+        _liveDeleted[normalized] = 1;
+        if (wasFolder) _liveDeletedPrefixes[prefix] = 1;
         ScheduleDeltaMerge();
     }
 
     private void OnFsRenamed(string oldPath, string? oldRelativePath, string newPath, string? newRelativePath)
     {
-        OnFsDeleted(oldPath, oldRelativePath);
-        OnFsCreated(newPath, newRelativePath);
+        if (_disposed) return;
+        string normOld = Path.TrimEndingDirectorySeparator(oldPath);
+        string normNew = Path.TrimEndingDirectorySeparator(newPath);
+        bool newIgnored = ShouldIgnorePath(normNew, newRelativePath);
+        bool isDir = !newIgnored && Directory.Exists(normNew);
+
+        if (isDir)
+        {
+            bool rewroteAny = RewriteDirectoryPrefix(normOld, normNew);
+            if (!rewroteAny)
+            {
+                // Folder came from outside/ignored area (e.g. Temp -> Desktop): ingest its contents too
+                OnFsCreated(normNew, newRelativePath);
+            }
+            return;
+        }
+
+        OnFsDeleted(normOld, oldRelativePath);
+        if (!newIgnored) OnFsCreated(normNew, newRelativePath);
+    }
+
+    private bool RewriteDirectoryPrefix(string oldDir, string newDir)
+    {
+        string oldPrefix = oldDir + Path.DirectorySeparatorChar;
+        string newPrefix = newDir + Path.DirectorySeparatorChar;
+        bool touchedDescendant = false;
+
+        // 1. Update live-added items immediately for instant search consistency
+        foreach (var kv in _liveAdded.ToArray())
+        {
+            if (string.Equals(kv.Key, oldDir, StringComparison.OrdinalIgnoreCase))
+            {
+                if (_liveAdded.TryRemove(kv.Key, out _))
+                {
+                    string newName = Path.GetFileName(newDir);
+                    if (!string.IsNullOrEmpty(newName))
+                        _liveAdded[newDir] = (newName, true);
+                }
+            }
+            else if (kv.Key.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (_liveAdded.TryRemove(kv.Key, out var val))
+                {
+                    string updated = newPrefix + kv.Key[oldPrefix.Length..];
+                    _liveAdded[updated] = val;
+                    touchedDescendant = true;
+                }
+            }
+        }
+
+        // 2. Rewrite matching directory paths directly in the compact deduplicated snapshot
+        lock (_mutationLock)
+        {
+            var cur = Volatile.Read(ref _snapshot);
+            bool anyDirChanged = false;
+            var newDirs = new string[cur.Dirs.Length];
+            for (int i = 0; i < cur.Dirs.Length; i++)
+            {
+                string d = cur.Dirs[i];
+                if (string.Equals(d, oldDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    newDirs[i] = newDir;
+                    anyDirChanged = true;
+                    touchedDescendant = true;
+                }
+                else if (d.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    newDirs[i] = newPrefix + d[oldPrefix.Length..];
+                    anyDirChanged = true;
+                    touchedDescendant = true;
+                }
+                else
+                {
+                    newDirs[i] = d;
+                }
+            }
+
+            if (anyDirChanged)
+            {
+                Volatile.Write(ref _snapshot, new IndexSnapshot(newDirs, cur.Entries));
+                _cacheDirty = true;
+            }
+        }
+
+        // 3. Replace the folder entry itself via live delta
+        _liveDeleted[oldDir] = 1;
+        _liveDeletedPrefixes.TryRemove(newPrefix, out _);
+        string folderName = Path.GetFileName(newDir);
+        if (!string.IsNullOrEmpty(folderName))
+        {
+            _liveDeleted.TryRemove(newDir, out _);
+            _liveAdded[newDir] = (folderName, true);
+        }
+        ScheduleDeltaMerge();
+        return touchedDescendant;
     }
 
     private void ScheduleDeltaMerge()
     {
         if (_disposed) return;
-        _mergeTimer ??= new Timer(_ => MergeLiveDeltasIntoSnapshot(), null, 4000, Timeout.Infinite);
-        _mergeTimer.Change(4000, Timeout.Infinite);
+        _mergeTimer ??= new Timer(_ => MergeLiveDeltasIntoSnapshot(saveToDiskSoon: true), null, 3000, Timeout.Infinite);
+        _mergeTimer.Change(3000, Timeout.Infinite);
     }
 
-    private void MergeLiveDeltasIntoSnapshot()
+    private void ScheduleCacheSave()
     {
-        if (_disposed || (_liveAdded.IsEmpty && _liveDeleted.IsEmpty)) return;
+        if (_disposed) return;
+        _saveCacheTimer ??= new Timer(_ => FlushCacheIfDirty(), null, 15000, Timeout.Infinite);
+        _saveCacheTimer.Change(15000, Timeout.Infinite);
+    }
+
+    public void FlushPendingDeltas()
+    {
+        MergeLiveDeltasIntoSnapshot(saveToDiskSoon: false);
+        FlushCacheIfDirty();
+    }
+
+    private void FlushCacheIfDirty()
+    {
+        if (!_cacheDirty) return;
+        IndexSnapshot snap;
         lock (_mutationLock)
         {
-            if (_liveAdded.IsEmpty && _liveDeleted.IsEmpty) return;
+            if (!_cacheDirty) return;
+            _cacheDirty = false;
+            snap = Volatile.Read(ref _snapshot);
+        }
+        SaveBinaryCache(snap);
+    }
+
+    private void MergeLiveDeltasIntoSnapshot(bool saveToDiskSoon = true)
+    {
+        if (_liveAdded.IsEmpty && _liveDeleted.IsEmpty && _liveDeletedPrefixes.IsEmpty) return;
+        lock (_mutationLock)
+        {
+            if (_liveAdded.IsEmpty && _liveDeleted.IsEmpty && _liveDeletedPrefixes.IsEmpty) return;
 
             var deleted = new HashSet<string>(_liveDeleted.Keys, StringComparer.OrdinalIgnoreCase);
+            var deletedPrefixes = _liveDeletedPrefixes.Keys.ToArray();
             var added = new Dictionary<string, (string Name, bool IsFolder)>(_liveAdded, StringComparer.OrdinalIgnoreCase);
             _liveDeleted.Clear();
+            _liveDeletedPrefixes.Clear();
             _liveAdded.Clear();
 
             var cur = Volatile.Read(ref _snapshot);
@@ -289,11 +682,21 @@ public sealed class DiskFileIndexService : IDisposable
                 return id;
             }
 
+            bool IsUnderDeletedPrefix(string path)
+            {
+                for (int p = 0; p < deletedPrefixes.Length; p++)
+                {
+                    if (path.StartsWith(deletedPrefixes[p], StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                return false;
+            }
+
             var nextEntries = new List<CompactEntry>(cur.Entries.Length + added.Count);
             foreach (ref readonly var e in cur.Entries.AsSpan())
             {
                 string full = cur.GetFullPath(in e);
-                if (deleted.Contains(full)) continue;
+                if (deleted.Contains(full) || (deletedPrefixes.Length > 0 && IsUnderDeletedPrefix(full))) continue;
                 if (added.Remove(full, out var rep))
                     nextEntries.Add(new CompactEntry(e.DirId, rep.Name, rep.IsFolder));
                 else
@@ -309,7 +712,11 @@ public sealed class DiskFileIndexService : IDisposable
             }
 
             Volatile.Write(ref _snapshot, new IndexSnapshot(dirs.ToArray(), nextEntries.ToArray()));
+            _cacheDirty = true;
         }
+
+        if (saveToDiskSoon && !_disposed)
+            ScheduleCacheSave();
     }
 
     public List<DiskSearchResult> Search(string query, int limit = 25)
@@ -322,7 +729,18 @@ public sealed class DiskFileIndexService : IDisposable
         var dirs = snapshot.Dirs;
         var entries = snapshot.Entries;
         var deleted = _liveDeleted;
+        var deletedPrefixes = _liveDeletedPrefixes.IsEmpty ? [] : _liveDeletedPrefixes.Keys.ToArray();
         var added = _liveAdded;
+
+        bool IsDeletedPath(string full)
+        {
+            if (!deleted.IsEmpty && deleted.ContainsKey(full)) return true;
+            for (int p = 0; p < deletedPrefixes.Length; p++)
+            {
+                if (full.StartsWith(deletedPrefixes[p], StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
 
         var results = new List<DiskSearchResult>(Math.Min(limit * 4, 128));
 
@@ -354,7 +772,7 @@ public sealed class DiskFileIndexService : IDisposable
                     if (score <= 0) continue;
 
                     string full = string.IsNullOrEmpty(dir) ? e.Name : Path.Combine(dir, e.Name);
-                    if (!deleted.IsEmpty && deleted.ContainsKey(full)) continue;
+                    if (IsDeletedPath(full)) continue;
                     if (!added.IsEmpty && added.ContainsKey(full)) continue;
 
                     localTop.Add(new DiskSearchResult(e.Name, full, e.IsFolder, score));
@@ -383,7 +801,7 @@ public sealed class DiskFileIndexService : IDisposable
                 if (score <= 0) continue;
 
                 string full = string.IsNullOrEmpty(dir) ? e.Name : Path.Combine(dir, e.Name);
-                if (!deleted.IsEmpty && deleted.ContainsKey(full)) continue;
+                if (IsDeletedPath(full)) continue;
                 if (!added.IsEmpty && added.ContainsKey(full)) continue;
 
                 results.Add(new DiskSearchResult(e.Name, full, e.IsFolder, score));
@@ -862,11 +1280,15 @@ public sealed class DiskFileIndexService : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
         StopRealtimeWatchers();
         _refreshTimer?.Dispose();
         _mergeTimer?.Dispose();
+        _saveCacheTimer?.Dispose();
+        _overflowRescanTimer?.Dispose();
         _cts?.Cancel();
         _cts?.Dispose();
+        FlushPendingDeltas();
     }
 }

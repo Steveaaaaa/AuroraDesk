@@ -434,6 +434,20 @@
                                       Style="{StaticResource ModernToggleSwitch}" Margin="0,0,0,12" Click="SystemOption_Changed"/>
                             <CheckBox x:Name="ChkHideIcons" Content="隐藏系统桌面图标"
                                       Style="{StaticResource ModernToggleSwitch}" Margin="0,0,0,14" Click="SystemOption_Changed"/>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="170"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="全局搜索快捷键" FontSize="13" Foreground="#F1F5F9"/>
+                                    <TextBlock x:Name="HotkeyStatusText" Text="已生效" FontSize="11" Foreground="#8E9AB8" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <ComboBox x:Name="CmbSearchHotkey" Grid.Column="1" Style="{StaticResource DarkComboBox}"
+                                          VerticalAlignment="Center" SelectionChanged="CmbSearchHotkey_SelectionChanged"/>
+                            </Grid>
+
                             <Button Content="重新打开使用引导" Style="{StaticResource DarkButton}"
                                     HorizontalAlignment="Left" Click="BtnOpenWizard_Click"/>
                         </StackPanel>

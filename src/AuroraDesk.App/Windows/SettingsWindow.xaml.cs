@@ -53,6 +53,7 @@ public partial class SettingsWindow : Window
         InitWeatherPickers();
         AudioSensSlider.Value = Math.Clamp(_controller.Config.AudioVisualizerSensitivity, 0.4, 2.4);
         AudioSensText.Text = $"{AudioSensSlider.Value:0.0}x";
+        CmbSearchHotkey.ItemsSource = GlobalHotkeyHelper.PresetHotkeys;
         BuildThemeGallery();
         SyncToggles();
 
@@ -121,6 +122,22 @@ public partial class SettingsWindow : Window
         int hiddenCount = _controller.Config.HiddenDesktopItems?.Count ?? 0;
         BtnClearHidden.Content = hiddenCount > 0 ? $"恢复已隐藏项 ({hiddenCount})" : "恢复已隐藏的桌面项";
         BtnClearHidden.IsEnabled = hiddenCount > 0;
+
+        string hk = string.IsNullOrWhiteSpace(_controller.Config.SearchHotkey) ? "Alt+Space" : _controller.Config.SearchHotkey;
+        if (!Equals(CmbSearchHotkey.SelectedItem, hk))
+            CmbSearchHotkey.SelectedItem = GlobalHotkeyHelper.PresetHotkeys.FirstOrDefault(x => string.Equals(x, hk, StringComparison.OrdinalIgnoreCase)) ?? GlobalHotkeyHelper.PresetHotkeys[0];
+        HotkeyStatusText.Text = _controller.SearchHotkeyRegistered
+            ? $"当前 {_controller.ActiveSearchHotkey} 已生效"
+            : $"当前 {_controller.ActiveSearchHotkey} 已被其他软件占用，请换一个组合键";
+        HotkeyStatusText.Foreground = ThemeManager.CreateBrush(_controller.SearchHotkeyRegistered ? "#8E9AB8" : "#FCA5A5");
+    }
+
+    private void CmbSearchHotkey_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || CmbSearchHotkey.SelectedItem is not string chosen) return;
+        if (string.Equals(_controller.Config.SearchHotkey, chosen, StringComparison.OrdinalIgnoreCase)) return;
+        _controller.Config.SearchHotkey = chosen;
+        _controller.NotifyConfigUpdated();
     }
 
     private void AdaptiveStorage_Click(object sender, RoutedEventArgs e)

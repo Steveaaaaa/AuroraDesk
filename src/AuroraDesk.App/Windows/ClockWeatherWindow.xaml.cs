@@ -22,6 +22,7 @@ public partial class ClockWeatherWindow : Window
     private readonly DispatcherTimer _weatherTimer;
     private readonly DispatcherTimer _retryTimer;
     private CancellationTokenSource? _fetchCts;
+    private Action? _onConfigChanged;
     private string _lastLocationKey = "";
     private int _retryCount;
 
@@ -52,7 +53,7 @@ public partial class ClockWeatherWindow : Window
             _ = RefreshWeatherAsync();
         };
 
-        _controller.ConfigChanged += () => Dispatcher.Invoke(() =>
+        _onConfigChanged = () => Dispatcher.Invoke(() =>
         {
             ApplyAccent();
             string key = BuildLocationKey();
@@ -62,6 +63,7 @@ public partial class ClockWeatherWindow : Window
                 _ = RefreshWeatherAsync();
             }
         });
+        _controller.ConfigChanged += _onConfigChanged;
 
         Loaded += (_, _) =>
         {
@@ -74,12 +76,21 @@ public partial class ClockWeatherWindow : Window
 
         Closed += (_, _) =>
         {
+            if (_onConfigChanged != null) _controller.ConfigChanged -= _onConfigChanged;
             _clockTimer.Stop();
             _weatherTimer.Stop();
             _retryTimer.Stop();
             _fetchCts?.Cancel();
             _fetchCts?.Dispose();
         };
+    }
+
+    public void ScheduleResumeRefresh()
+    {
+        _retryCount = 0;
+        _retryTimer.Stop();
+        _retryTimer.Interval = TimeSpan.FromSeconds(3.5);
+        _retryTimer.Start();
     }
 
     private string BuildLocationKey()

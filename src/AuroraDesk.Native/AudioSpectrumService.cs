@@ -123,6 +123,9 @@ public sealed class AudioSpectrumService : IDisposable
                     continue;
                 }
 
+                string activeDeviceId = device.GetId(out var devId) == 0 ? (devId ?? "") : "";
+                long lastDeviceCheck = Environment.TickCount64;
+
                 Guid iidClient = IidAudioClient;
                 if (device.Activate(ref iidClient, ClsCtxAll, IntPtr.Zero, out object clientObj) != 0)
                 {
@@ -180,6 +183,16 @@ public sealed class AudioSpectrumService : IDisposable
                         PollActiveAudioPids(device);
                     }
 
+                    // Hot-switch cleanly if user plugged/unplugged headphones or changed default output device
+                    if (now - lastDeviceCheck >= 2000)
+                    {
+                        lastDeviceCheck = now;
+                        if (HasDefaultAudioDeviceChanged(enumerator, activeDeviceId))
+                        {
+                            break;
+                        }
+                    }
+
                     int hrNext = captureClient.GetNextPacketSize(out uint packetFrames);
                     if (hrNext != 0) break; // Device changed or invalidated -> reconnect cleanly
 
@@ -234,6 +247,27 @@ public sealed class AudioSpectrumService : IDisposable
             }
 
             if (_running) Thread.Sleep(400);
+        }
+    }
+
+    private static bool HasDefaultAudioDeviceChanged(IMMDeviceEnumerator enumerator, string activeDeviceId)
+    {
+        IMMDevice? current = null;
+        try
+        {
+            if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */, out current) != 0 || current == null)
+                return false;
+            if (current.GetId(out var curId) != 0 || string.IsNullOrEmpty(curId))
+                return false;
+            return !string.Equals(curId, activeDeviceId, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            ReleaseCom(current);
         }
     }
 
@@ -448,6 +482,9 @@ public sealed class AudioSpectrumService : IDisposable
     private interface IMMDevice
     {
         [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+        [PreserveSig] int OpenPropertyStore(int stgmAccess, out IntPtr properties);
+        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetState(out int state);
     }
 
     [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

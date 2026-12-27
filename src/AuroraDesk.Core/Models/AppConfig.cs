@@ -43,6 +43,7 @@ public sealed class AppConfig
     public bool KeepDesktopFilesInPlace { get; set; }
     public bool IncludePublicDesktop { get; set; } = true;
     public bool AutoStart { get; set; }
+    public string SearchHotkey { get; set; } = "Alt+Space";
     public bool HideDesktopIcons { get; set; } = true;
     public bool ShowRecentWidget { get; set; } = true;
     public bool ShowMostWidget { get; set; } = true;

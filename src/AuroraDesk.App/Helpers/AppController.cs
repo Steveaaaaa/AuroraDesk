@@ -27,6 +27,8 @@ public sealed class AppController
     public DesktopCategoryIndex DesktopCategories { get; }
 
     public AppConfig Config => ConfigService.Current;
+    public bool SearchHotkeyRegistered { get; set; } = true;
+    public string ActiveSearchHotkey { get; set; } = "Alt+Space";
 
     public event Action? ConfigChanged;
     public event Action? DesktopItemsChanged;

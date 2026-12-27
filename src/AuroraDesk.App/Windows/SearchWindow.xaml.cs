@@ -51,7 +51,10 @@ public partial class SearchWindow : Window
         Loaded += (_, _) =>
         {
             DwmBlurHelper.EnableDesktopGlass(this, 16);
+            ApplyTheme();
         };
+
+        _controller.ConfigChanged += () => Dispatcher.Invoke(ApplyTheme);
 
         PreviewMouseLeftButtonUp += (_, _) => _pressedRow = null;
         Deactivated += (_, _) =>
@@ -60,8 +63,53 @@ public partial class SearchWindow : Window
         };
     }
 
+    private void ApplyTheme()
+    {
+        var cfg = _controller.Config;
+        var preset = ThemeManager.GetActive(cfg);
+        var accent = ThemeManager.ParseColor(cfg.AccentColorHex, preset.DefaultAccentHex);
+        var accentBrush = ThemeManager.CreateBrush(cfg.AccentColorHex, preset.DefaultAccentHex);
+        var textPrimary = ThemeManager.CreateBrush(preset.TextPrimaryHex);
+        var textSecondary = ThemeManager.CreateBrush(preset.TextSecondaryHex);
+        var textMuted = ThemeManager.CreateBrush(preset.TextMutedHex);
+        var bodyFont = ThemeManager.CreateFont(preset.BodyFont);
+
+        RootBorder.CornerRadius = new CornerRadius(Math.Min(20, preset.WindowCornerRadius));
+        RootBorder.Background = ThemeManager.CreatePanelBackground(cfg, preset.IsLightTheme ? 0.94 : 0.90);
+        RootBorder.BorderBrush = ThemeManager.CreateWindowBorderBrush(cfg);
+
+        SearchIcon.Foreground = accentBrush;
+        QueryBox.Foreground = textPrimary;
+        QueryBox.CaretBrush = accentBrush;
+        QueryBox.FontFamily = bodyFont;
+        PlaceholderText.Foreground = textMuted;
+        PlaceholderText.FontFamily = bodyFont;
+
+        EngineBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(preset.IsLightTheme ? (byte)36 : (byte)42, accent.R, accent.G, accent.B));
+        EngineBadge.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(preset.IsLightTheme ? (byte)96 : (byte)90, accent.R, accent.G, accent.B));
+        EngineBadge.CornerRadius = new CornerRadius(Math.Min(8, Math.Max(3, preset.BadgeCornerRadius)));
+        EngineBadgeText.Foreground = preset.IsLightTheme ? textPrimary : accentBrush;
+
+        EscBadge.Background = preset.IsLightTheme
+            ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(24, 30, 32, 34))
+            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(32, 255, 255, 255));
+        EscBadge.CornerRadius = new CornerRadius(Math.Min(8, Math.Max(3, preset.BadgeCornerRadius)));
+        EscBadgeText.Foreground = textMuted;
+
+        Divider.Background = ThemeManager.CreateBrush(preset.InnerRuleHex);
+        FooterHintText.Foreground = textMuted;
+        ResultCountText.Foreground = textSecondary;
+
+        Resources["SearchRowHoverBrush"] = new SolidColorBrush(preset.IsLightTheme
+            ? System.Windows.Media.Color.FromArgb(26, accent.R, accent.G, accent.B)
+            : System.Windows.Media.Color.FromArgb(52, 42, 47, 74));
+        Resources["SearchRowSelectedBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
+            preset.IsLightTheme ? (byte)54 : (byte)86, accent.R, accent.G, accent.B));
+    }
+
     public void OpenAndFocus()
     {
+        ApplyTheme();
         var wa = SystemParameters.WorkArea;
         Left = wa.Left + (wa.Width - Width) / 2;
         Top = wa.Top + wa.Height * 0.16;
@@ -189,6 +237,13 @@ public partial class SearchWindow : Window
 
     private Grid CreateResultRow(SearchResultItem item)
     {
+        var preset = ThemeManager.GetActive(_controller.Config);
+        var textPrimary = ThemeManager.CreateBrush(preset.TextPrimaryHex);
+        var textSecondary = ThemeManager.CreateBrush(preset.TextSecondaryHex);
+        var textMuted = ThemeManager.CreateBrush(preset.TextMutedHex);
+        var bodyFont = ThemeManager.CreateFont(preset.BodyFont);
+        var accentBrush = ThemeManager.CreateBrush(_controller.Config.AccentColorHex, preset.DefaultAccentHex);
+
         var grid = new Grid { Background = System.Windows.Media.Brushes.Transparent };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -202,7 +257,7 @@ public partial class SearchWindow : Window
             {
                 Text = "\uE8EF",
                 FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(196, 181, 253)),
+                Foreground = accentBrush,
                 FontSize = 16,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Center
@@ -227,18 +282,18 @@ public partial class SearchWindow : Window
         stack.Children.Add(new TextBlock
         {
             Text = item.Title,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(248, 250, 252)),
+            Foreground = textPrimary,
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
+            FontFamily = bodyFont,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
         stack.Children.Add(new TextBlock
         {
             Text = item.Subtitle,
-            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(158, 169, 194)),
+            Foreground = textSecondary,
             FontSize = 10.5,
-            FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
+            FontFamily = bodyFont,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 1, 0, 0)
         });
@@ -254,9 +309,9 @@ public partial class SearchWindow : Window
                 var metaBlock = new TextBlock
                 {
                     Text = metaText,
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184)),
+                    Foreground = textMuted,
                     FontSize = 10.5,
-                    FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
+                    FontFamily = ThemeManager.CreateFont(preset.MonoFont),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(10, 0, 4, 0)
                 };
@@ -268,18 +323,20 @@ public partial class SearchWindow : Window
 
         var (tagLabel, tagFg) = item.Kind switch
         {
-            "Calc" => ("计算", System.Windows.Media.Color.FromRgb(196, 181, 253)),
-            "HubItem" => ("收纳", System.Windows.Media.Color.FromRgb(125, 211, 252)),
-            "App" => ("应用", System.Windows.Media.Color.FromRgb(167, 243, 208)),
-            "Folder" => ("文件夹", System.Windows.Media.Color.FromRgb(253, 230, 138)),
-            "File" => ("文件", System.Windows.Media.Color.FromRgb(203, 213, 225)),
-            _ => ("系统", System.Windows.Media.Color.FromRgb(216, 180, 254))
+            "Calc" => ("计算", preset.IsLightTheme ? System.Windows.Media.Color.FromRgb(124, 58, 237) : System.Windows.Media.Color.FromRgb(196, 181, 253)),
+            "HubItem" => ("收纳", preset.IsLightTheme ? System.Windows.Media.Color.FromRgb(2, 132, 199) : System.Windows.Media.Color.FromRgb(125, 211, 252)),
+            "App" => ("应用", preset.IsLightTheme ? System.Windows.Media.Color.FromRgb(5, 150, 105) : System.Windows.Media.Color.FromRgb(167, 243, 208)),
+            "Folder" => ("文件夹", preset.IsLightTheme ? System.Windows.Media.Color.FromRgb(180, 83, 9) : System.Windows.Media.Color.FromRgb(253, 230, 138)),
+            "File" => ("文件", preset.IsLightTheme ? System.Windows.Media.Color.FromRgb(71, 85, 105) : System.Windows.Media.Color.FromRgb(203, 213, 225)),
+            _ => ("系统", preset.IsLightTheme ? System.Windows.Media.Color.FromRgb(147, 51, 234) : System.Windows.Media.Color.FromRgb(216, 180, 254))
         };
 
         var tagPill = new Border
         {
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(26, 255, 255, 255)),
-            CornerRadius = new CornerRadius(6),
+            Background = preset.IsLightTheme
+                ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(24, 30, 32, 34))
+                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(26, 255, 255, 255)),
+            CornerRadius = new CornerRadius(Math.Min(6, Math.Max(2, preset.BadgeCornerRadius))),
             Padding = new Thickness(6, 2, 6, 2),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
@@ -288,7 +345,7 @@ public partial class SearchWindow : Window
                 Text = tagLabel,
                 Foreground = new SolidColorBrush(tagFg),
                 FontSize = 10,
-                FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI")
+                FontFamily = bodyFont
             }
         };
         Grid.SetColumn(tagPill, 3);

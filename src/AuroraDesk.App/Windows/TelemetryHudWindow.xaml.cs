@@ -12,9 +12,21 @@ namespace AuroraDesk.App.Windows;
 
 public partial class TelemetryHudWindow : Window
 {
+    private static readonly SolidColorBrush HighAlertBrush = CreateFrozen(Color.FromRgb(251, 113, 133));
+    private static readonly SolidColorBrush WarmAlertBrush = CreateFrozen(Color.FromRgb(251, 191, 36));
+
     private readonly AppController _controller;
     private readonly HardwareTelemetryService _telemetry = new();
     private readonly DispatcherTimer _timer;
+    private Action? _onConfigChanged;
+    private SolidColorBrush _normalBarBrush = CreateFrozen(Color.FromRgb(56, 189, 248));
+
+    private static SolidColorBrush CreateFrozen(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
 
     public TelemetryHudWindow(AppController controller)
     {
@@ -39,7 +51,8 @@ public partial class TelemetryHudWindow : Window
             else _timer.Stop();
         };
 
-        _controller.ConfigChanged += () => Dispatcher.Invoke(ApplyTheme);
+        _onConfigChanged = () => Dispatcher.Invoke(ApplyTheme);
+        _controller.ConfigChanged += _onConfigChanged;
 
         Loaded += (_, _) =>
         {
@@ -49,13 +62,21 @@ public partial class TelemetryHudWindow : Window
 
         Closed += (_, _) =>
         {
+            if (_onConfigChanged != null) _controller.ConfigChanged -= _onConfigChanged;
             _timer.Stop();
             _telemetry.Dispose();
         };
     }
 
+    public void NotifySystemResumed()
+    {
+        _telemetry.ResetBaselines();
+        if (IsVisible) UpdateMetrics();
+    }
+
     private void UpdateMetrics()
     {
+        if (FullscreenDetector.IsFullscreenOrAway()) return;
         var snap = _telemetry.Sample();
 
         CpuValueText.Text = $"{snap.CpuPercent}%";
@@ -107,15 +128,12 @@ public partial class TelemetryHudWindow : Window
         double trackWidth = bar.Parent is System.Windows.Controls.Grid g && g.ActualWidth > 10 ? g.ActualWidth : 64;
         bar.Width = Math.Max(3, Math.Clamp(ratio, 0, 1) * trackWidth);
 
-        Color color;
         if (tempC is >= 80 || percent >= 85)
-            color = Color.FromRgb(251, 113, 133); // Soft coral red
+            bar.Background = HighAlertBrush;
         else if (tempC is >= 68 || percent >= 65)
-            color = Color.FromRgb(251, 191, 36);  // Warm amber
+            bar.Background = WarmAlertBrush;
         else
-            color = WidgetWindowHelper.ParseBrush(_controller.Config.AccentColorHex, "#38BDF8").Color;
-
-        bar.Background = new SolidColorBrush(color);
+            bar.Background = _normalBarBrush;
     }
 
     private void Root_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
@@ -150,6 +168,7 @@ public partial class TelemetryHudWindow : Window
     {
         var cfg = _controller.Config;
         var preset = ThemeManager.GetActive(cfg);
+        _normalBarBrush = CreateFrozen(ThemeManager.ParseColor(cfg.AccentColorHex, preset.DefaultAccentHex));
         var monoFont = ThemeManager.CreateFont(preset.MonoFont);
         var primaryBrush = ThemeManager.CreateBrush(preset.TextPrimaryHex);
         var secondaryBrush = ThemeManager.CreateBrush(preset.TextSecondaryHex);

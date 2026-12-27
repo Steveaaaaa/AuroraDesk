@@ -4,7 +4,11 @@
         Width="680" SizeToContent="Height" MaxHeight="620" Topmost="True"
         WindowStartupLocation="CenterScreen" Title="AuroraDesk 全盘秒搜"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False">
-    <Border x:Name="RootBorder" Background="#E8111420" CornerRadius="16" BorderBrush="{StaticResource GlassWindowBorderBrush}" BorderThickness="1" Padding="16,12">
+    <Window.Resources>
+        <SolidColorBrush x:Key="SearchRowHoverBrush" Color="#382A2F4A"/>
+        <SolidColorBrush x:Key="SearchRowSelectedBrush" Color="#547C3AED"/>
+    </Window.Resources>
+    <Border x:Name="RootBorder" Background="#E8111420" CornerRadius="16" BorderBrush="{DynamicResource GlassWindowBorderBrush}" BorderThickness="1" Padding="16,12">
         <StackPanel>
             <!-- Search Input -->
             <Grid Height="44">
@@ -13,7 +17,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="&#xE721;" Style="{StaticResource FluentIconText}" FontSize="15.5" Foreground="#C4B5FD"/>
+                <TextBlock x:Name="SearchIcon" Grid.Column="0" Text="&#xE721;" Style="{StaticResource FluentIconText}" FontSize="15.5" Foreground="#C4B5FD"/>
                 <TextBlock x:Name="PlaceholderText" Grid.Column="1" Text="全盘秒搜文件、应用、拼音 (如 bylw .pdf / ext:docx / folder:项目 / !草稿)..."
                            Foreground="#78CBD5E1" FontSize="13" FontFamily="Microsoft YaHei UI" VerticalAlignment="Center" IsHitTestVisible="False"/>
                 <TextBox x:Name="QueryBox" Grid.Column="1" Background="Transparent" BorderThickness="0"
@@ -26,8 +30,8 @@
                         <TextBlock x:Name="EngineBadgeText" Text="全盘索引" Foreground="#D8B4FE" FontSize="10"
                                    FontWeight="SemiBold" FontFamily="Microsoft YaHei UI" Typography.NumeralAlignment="Tabular"/>
                     </Border>
-                    <Border Background="#20FFFFFF" CornerRadius="6" Padding="7,3">
-                        <TextBlock Text="ESC" Foreground="#94A3B8" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI"/>
+                    <Border x:Name="EscBadge" Background="#20FFFFFF" CornerRadius="6" Padding="7,3">
+                        <TextBlock x:Name="EscBadgeText" Text="ESC" Foreground="#94A3B8" FontSize="10" FontWeight="SemiBold" FontFamily="Segoe UI"/>
                     </Border>
                 </StackPanel>
             </Grid>
@@ -50,10 +54,10 @@
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="#382A2F4A"/>
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SearchRowHoverBrush}"/>
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="#547C3AED"/>
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SearchRowSelectedBrush}"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>

@@ -80,6 +80,16 @@ AssertTrue(ThemeCatalog.GetById("sakura-cream").ChromeStyle == ThemeChromeStyle.
            ThemeCatalog.GetById("tactical-hud").LayoutStyle == ThemeLayoutStyle.TacticalCockpit,
            "ThemeCatalog maps Sakura Cream, Starlight Lilac, Ink Paper, and Tactical HUD accurately");
 
+// 3d. GlobalHotkeyHelper parsing & preset validation
+AssertTrue(GlobalHotkeyHelper.PresetHotkeys.All(p => GlobalHotkeyHelper.TryParseHotkey(p, out _, out _, out _)),
+    "All GlobalHotkeyHelper preset hotkeys parse cleanly");
+AssertTrue(GlobalHotkeyHelper.TryParseHotkey("ctrl + alt + q", out uint hkMod, out uint hkVk, out string hkCanon) &&
+           hkMod == (0x0002 | 0x0001) && hkVk == 'Q' && hkCanon == "Ctrl+Alt+Q",
+    "GlobalHotkeyHelper parses custom modifier+key combinations canonically");
+AssertTrue(!GlobalHotkeyHelper.TryParseHotkey("Space", out _, out _, out _) &&
+           !GlobalHotkeyHelper.TryParseHotkey("Alt+InvalidKey", out _, out _, out _),
+    "GlobalHotkeyHelper rejects modifier-less or unknown key combinations");
+
 // 4. UsageStatsService Tests
 string tmpDir = Path.Combine(Path.GetTempPath(), "AuroraDeskTest_" + Guid.NewGuid().ToString("N")[..8]);
 Directory.CreateDirectory(tmpDir);
@@ -285,6 +295,37 @@ try
         AssertTrue(!diskIdx.Search("即时新建测试", 5).Any(r => r.FullPath == brandNew),
             "DiskFileIndex realtime watcher removes deleted file immediately");
 
+        // 1. Moving/dropping a populated folder recursively ingests its child files immediately
+        string externalStaging = Directory.CreateDirectory(Path.Combine(tmpDir, "outside_staging")).FullName;
+        string droppedSrc = Directory.CreateDirectory(Path.Combine(externalStaging, "解压素材包")).FullName;
+        File.WriteAllText(Path.Combine(droppedSrc, "海报封面最终版.psd"), "psd");
+        string droppedDst = Path.Combine(diskRoot, "解压素材包");
+        Directory.Move(droppedSrc, droppedDst);
+        System.Threading.Thread.Sleep(350);
+        string droppedChild = Path.Combine(droppedDst, "海报封面最终版.psd");
+        AssertTrue(diskIdx.Search("海报封面最终版", 5).Any(r => r.FullPath == droppedChild),
+            "DiskFileIndex recursively ingests child files when a folder is moved/extracted in");
+
+        // 2. Renaming a folder propagates updated paths to all indexed descendants
+        string renamedDir = Path.Combine(diskRoot, "reports_renamed");
+        Directory.Move(diskSub, renamedDir);
+        System.Threading.Thread.Sleep(300);
+        string renamedSheet = Path.Combine(renamedDir, "年度预算表.xlsx");
+        AssertTrue(diskIdx.Search("年度预算表", 5).Any(r => r.FullPath == renamedSheet) &&
+                   !diskIdx.Search("年度预算表", 5).Any(r => r.FullPath == sheetFile),
+            "DiskFileIndex propagates folder rename to all descendant file paths");
+
+        // 3. Deleting a folder removes all descendant files from search results immediately
+        Directory.Delete(droppedDst, recursive: true);
+        System.Threading.Thread.Sleep(300);
+        AssertTrue(!diskIdx.Search("海报封面最终版", 5).Any(),
+            "DiskFileIndex removes descendant files immediately when parent folder is deleted");
+
+        // 4. Newly created realtime file persists to disk_index.bin on Dispose and survives restart without rescan
+        string persistedLive = Path.Combine(diskRoot, "重启后仍在的新文件.txt");
+        File.WriteAllText(persistedLive, "persist");
+        System.Threading.Thread.Sleep(250);
+
         search.AttachDiskIndex(diskIdx);
         var asyncResults = search.QueryWithSystemFilesAsync("f: bylw .pdf !草稿", 5).GetAwaiter().GetResult();
         AssertTrue(asyncResults.Any(r => r.TargetPath == paperFile) && !asyncResults.Any(r => r.TargetPath == draftFile),
@@ -293,6 +334,25 @@ try
 
     AssertTrue(File.Exists(Path.Combine(diskData, "disk_index.bin")),
         "DiskFileIndex persists compact binary cache for instant startup");
+
+    using (var reloadedIdx = new DiskFileIndexService(diskData, [diskRoot]))
+    {
+        bool loaded = reloadedIdx.LoadCacheSync();
+        string persistedPath = Path.Combine(diskRoot, "重启后仍在的新文件.txt");
+        AssertTrue(loaded && reloadedIdx.Search("重启后仍在的新文件", 5).Any(r => r.FullPath == persistedPath),
+            "DiskFileIndex persists realtime additions to binary cache across restarts");
+
+        // Simulate offline changes while app was closed: add a new file & delete an existing cached file
+        string offlineAdded = Path.Combine(diskRoot, "离线下载的会议纪要.docx");
+        File.WriteAllText(offlineAdded, "offline");
+        File.Delete(persistedPath);
+
+        int reconciled = reloadedIdx.ReconcileHotFolders();
+        AssertTrue(reconciled >= 2 &&
+                   reloadedIdx.Search("离线下载的会议纪要", 5).Any(r => r.FullPath == offlineAdded) &&
+                   !reloadedIdx.Search("重启后仍在的新文件", 5).Any(),
+            "DiskFileIndex startup hot-folder reconciliation syncs offline additions and deletions");
+    }
 
     string legacyDir = Path.Combine(tmpDir, "legacy");
     string configDir = Path.Combine(tmpDir, "settings");

@@ -58,6 +58,8 @@ public sealed class ConfigService
         if (config.AudioVisualizerSensitivity <= 0.1 || config.AudioVisualizerSensitivity > 4.0)
             config.AudioVisualizerSensitivity = 1.0;
         config.ThemeId = ThemeCatalog.GetById(config.ThemeId).Id;
+        if (string.IsNullOrWhiteSpace(config.SearchHotkey))
+            config.SearchHotkey = "Alt+Space";
     }
 
     public void Save()

@@ -12,6 +12,7 @@ using System.Windows.Media.Animation;
 using AuroraDesk.App.Helpers;
 using AuroraDesk.App.Windows;
 using AuroraDesk.Native;
+using Microsoft.Win32;
 
 namespace AuroraDesk.App;
 
@@ -33,6 +34,7 @@ public partial class App : System.Windows.Application
     private NotifyIcon? _trayIcon;
     private GlobalHotkeyHelper? _hotkey;
     private TaskbarTransparencyService? _taskbarService;
+    private string _registeredHotkeySpec = "";
     private readonly CancellationTokenSource _appLifetime = new();
 
     [DllImport("user32.dll")]
@@ -134,9 +136,12 @@ public partial class App : System.Windows.Application
         if (_controller.Config.ShowTelemetryWidget) _telemetryHud.Show();
         _rightHub.Show();
 
-        // Register Alt + Space global hotkey on RightHub window handle
+        // Register configurable global search hotkey on RightHub window handle
         _hotkey = new GlobalHotkeyHelper();
-        _hotkey.RegisterAltSpace(_rightHub, () => Dispatcher.Invoke(() => _search?.OpenAndFocus()));
+        ApplySearchHotkey(showConflictNotice: true);
+
+        DesktopWindowPin.ExplorerRestarted += OnExplorerRestarted;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
@@ -153,6 +158,7 @@ public partial class App : System.Windows.Application
         ApplyTaskbarTransparency();
         _controller.ConfigChanged += ApplyTaskbarTransparency;
         _controller.ConfigChanged += ApplyWidgetVisibility;
+        _controller.ConfigChanged += () => Dispatcher.Invoke(() => ApplySearchHotkey(showConflictNotice: true));
         SetupTrayIcon();
         UpdateInstaller.SignalReadyAndCleanUp(e.Args);
         _ = CheckForUpdateAsync();
@@ -201,6 +207,58 @@ public partial class App : System.Windows.Application
                 DesktopWindowPin.TuckWidgetsBehind(_settings);
             }
         });
+    }
+
+    private void ApplySearchHotkey(bool showConflictNotice)
+    {
+        if (_controller == null || _hotkey == null || _rightHub == null) return;
+        string desired = string.IsNullOrWhiteSpace(_controller.Config.SearchHotkey) ? "Alt+Space" : _controller.Config.SearchHotkey;
+        if (string.Equals(desired, _registeredHotkeySpec, StringComparison.OrdinalIgnoreCase) && _hotkey.IsRegistered)
+            return;
+
+        bool ok = _hotkey.Register(_rightHub, desired, () => Dispatcher.Invoke(() => _search?.OpenAndFocus()));
+        _registeredHotkeySpec = _hotkey.ActiveHotkey;
+        _controller.ActiveSearchHotkey = _hotkey.ActiveHotkey;
+        _controller.SearchHotkeyRegistered = ok;
+
+        if (_trayIcon != null)
+        {
+            _trayIcon.Text = ok
+                ? $"AuroraDesk ({_hotkey.ActiveHotkey} 搜索)"
+                : $"AuroraDesk ({_hotkey.ActiveHotkey} 已被占用)";
+        }
+
+        if (!ok && showConflictNotice)
+        {
+            _controller.PostStatusNotice($"快捷键 {_hotkey.ActiveHotkey} 已被其他软件占用，可在设置中更换");
+        }
+    }
+
+    private void OnExplorerRestarted()
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Visible = true;
+            }
+            ApplyTaskbarTransparency();
+            if (_rightHub != null) WidgetWindowHelper.ClampToWorkArea(_rightHub);
+            if (_clockWeather != null) WidgetWindowHelper.ClampToWorkArea(_clockWeather);
+            if (_audioVisualizer != null) WidgetWindowHelper.ClampToWorkArea(_audioVisualizer);
+            if (_telemetryHud != null) WidgetWindowHelper.ClampToWorkArea(_telemetryHud);
+        }));
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _clockWeather?.ScheduleResumeRefresh();
+            _telemetryHud?.NotifySystemResumed();
+        }));
     }
 
     private void ApplyTaskbarTransparency()
@@ -347,6 +405,8 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         _appLifetime.Cancel();
+        DesktopWindowPin.ExplorerRestarted -= OnExplorerRestarted;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         try { _audioVisualizer?.Close(); } catch { }
         try { _telemetryHud?.Close(); } catch { }
         try { _clockWeather?.Close(); } catch { }

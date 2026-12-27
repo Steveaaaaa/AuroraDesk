@@ -30,8 +30,10 @@ public partial class AudioVisualizerWindow : Window
     private readonly float[] _bandBuffer = new float[BarCount];
     private readonly DispatcherTimer _renderTimer;
     private readonly DispatcherTimer _trackTimer;
+    private Action? _onConfigChanged;
     private bool _isHovering;
     private bool _hostVisible;
+    private bool _pausedForFullscreen;
 
     public AudioVisualizerWindow(AppController controller)
     {
@@ -57,12 +59,13 @@ public partial class AudioVisualizerWindow : Window
         _trackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
         _trackTimer.Tick += (_, _) => PollNowPlaying();
 
-        _controller.ConfigChanged += () => Dispatcher.Invoke(() =>
+        _onConfigChanged = () => Dispatcher.Invoke(() =>
         {
             _audio.Sensitivity = (float)_controller.Config.AudioVisualizerSensitivity;
             ApplyBarBrushes();
             SyncLockCursor();
         });
+        _controller.ConfigChanged += _onConfigChanged;
 
         IsVisibleChanged += (_, _) =>
         {
@@ -80,6 +83,7 @@ public partial class AudioVisualizerWindow : Window
 
         Closed += (_, _) =>
         {
+            if (_onConfigChanged != null) _controller.ConfigChanged -= _onConfigChanged;
             StopCapture();
             _audio.Dispose();
         };
@@ -87,14 +91,23 @@ public partial class AudioVisualizerWindow : Window
 
     private void StartCapture()
     {
-        _audio.Start();
-        if (!_renderTimer.IsEnabled) _renderTimer.Start();
+        _pausedForFullscreen = false;
+        if (!FullscreenDetector.IsFullscreenOrAway())
+        {
+            _audio.Start();
+            if (!_renderTimer.IsEnabled) _renderTimer.Start();
+        }
+        else
+        {
+            _pausedForFullscreen = true;
+        }
         if (!_trackTimer.IsEnabled) _trackTimer.Start();
         PollNowPlaying();
     }
 
     private void StopCapture()
     {
+        _pausedForFullscreen = false;
         _renderTimer.Stop();
         _trackTimer.Stop();
         _audio.Stop();
@@ -272,6 +285,27 @@ public partial class AudioVisualizerWindow : Window
 
     private void PollNowPlaying()
     {
+        bool awayOrFullscreen = FullscreenDetector.IsFullscreenOrAway();
+        if (awayOrFullscreen)
+        {
+            if (!_pausedForFullscreen)
+            {
+                _pausedForFullscreen = true;
+                _renderTimer.Stop();
+                _audio.Stop();
+            }
+            return;
+        }
+        if (_pausedForFullscreen)
+        {
+            _pausedForFullscreen = false;
+            if (IsVisible)
+            {
+                _audio.Start();
+                if (!_renderTimer.IsEnabled) _renderTimer.Start();
+            }
+        }
+
         var pids = _audio.GetActiveAudioProcessIds();
         var info = NowPlayingService.Detect(pids, _audio.IsAudioActive);
         if (info != null)

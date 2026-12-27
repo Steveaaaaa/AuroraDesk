@@ -47,6 +47,11 @@ public sealed class HardwareTelemetryService : IDisposable
     public HardwareTelemetryService()
     {
         TryInitNvml();
+        ResetBaselines();
+    }
+
+    public void ResetBaselines()
+    {
         SampleNetworkTotals(out _prevNetDown, out _prevNetUp);
         _prevNetTickMs = Environment.TickCount64;
         ReadCpuPercent(); // prime delta
