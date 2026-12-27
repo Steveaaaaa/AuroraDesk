@@ -73,7 +73,7 @@ public sealed class DiskFileIndexService : IDisposable
     private const int MaxEntries = 260_000;
     private const int MaxDepthDataDrive = 8;
     private const int MaxDepthUserProfile = 6;
-    private static readonly TimeSpan FreshCacheAge = TimeSpan.FromHours(6);
+    private static readonly TimeSpan FreshCacheAge = TimeSpan.FromHours(72);
 
     private static readonly HashSet<string> SkipRootFoldersOnSystemDrive = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -126,27 +126,27 @@ public sealed class DiskFileIndexService : IDisposable
 
         var thread = new Thread(() =>
         {
-            // Defer heavy work so the desktop UI renders instantly with zero startup stutter
-            if (WaitOrCancel(1800, ct)) return;
+            // Defer background index work so the desktop UI renders instantly with zero startup stutter
+            if (WaitOrCancel(2800, ct)) return;
 
             bool loadedFromCache = TryLoadBinaryCache(ct);
             StartRealtimeWatchers();
-
-            if (loadedFromCache && !ct.IsCancellationRequested)
-            {
-                // Fast (<200ms) reconciliation of high-frequency user folders (Desktop/Downloads/Documents/Pictures)
-                // so files added or deleted while AuroraDesk was closed appear immediately without a full scan.
-                ReconcileHotFolders(ct);
-            }
 
             bool cacheIsFresh = loadedFromCache &&
                                 File.Exists(_cachePath) &&
                                 (DateTime.UtcNow - File.GetLastWriteTimeUtc(_cachePath)) < FreshCacheAge;
 
+            if (loadedFromCache && !ct.IsCancellationRequested)
+            {
+                if (WaitOrCancel(1500, ct)) return;
+                // Ultra-fast O(Dirs) reconciliation of Desktop/Downloads/Documents/Pictures (<20ms)
+                ReconcileHotFolders(ct);
+            }
+
             if (!cacheIsFresh)
             {
-                // Extra grace period before gentle disk scan so startup stays silky
-                if (WaitOrCancel(loadedFromCache ? 8000 : 3000, ct)) return;
+                // Generous settle window before gentle full-disk scan so startup never lags
+                if (WaitOrCancel(loadedFromCache ? 45000 : 6000, ct)) return;
                 RunFullScan(ct, throttle: true);
             }
         })
@@ -247,22 +247,43 @@ public sealed class DiskFileIndexService : IDisposable
             if (ct.IsCancellationRequested) break;
 
             string rootPrefix = hotRoot + Path.DirectorySeparatorChar;
-            var indexedInRoot = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (ref readonly var e in snap.Entries.AsSpan())
+            // Pre-filter deduplicated Dirs[] once so we skip 99%+ of entries with zero Path.Combine allocations
+            var matchingDirIds = new bool[snap.Dirs.Length];
+            bool anyDirMatch = false;
+            for (int dIdx = 0; dIdx < snap.Dirs.Length; dIdx++)
             {
-                string full = snap.GetFullPath(in e);
-                if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
-                string rel = full[rootPrefix.Length..];
-                int depth = CountPathDepth(rel);
-                if (depth > maxDepth) continue;
-
-                indexedInRoot.Add(full);
-                if (!hitCap && !actual.ContainsKey(full))
+                string d = snap.Dirs[dIdx];
+                if (string.Equals(d, hotRoot, StringComparison.OrdinalIgnoreCase))
                 {
-                    _liveAdded.TryRemove(full, out _);
-                    _liveDeleted[full] = 1;
-                    deltaCount++;
+                    matchingDirIds[dIdx] = true;
+                    anyDirMatch = true;
+                }
+                else if (d.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Entry inside subdir d has depth = CountPathDepth(relDir) + 1
+                    int dirDepth = CountPathDepth(d[rootPrefix.Length..]);
+                    if (dirDepth < maxDepth)
+                    {
+                        matchingDirIds[dIdx] = true;
+                        anyDirMatch = true;
+                    }
+                }
+            }
+
+            var indexedInRoot = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (anyDirMatch)
+            {
+                foreach (ref readonly var e in snap.Entries.AsSpan())
+                {
+                    if ((uint)e.DirId >= (uint)matchingDirIds.Length || !matchingDirIds[e.DirId]) continue;
+                    string full = snap.GetFullPath(in e);
+                    indexedInRoot.Add(full);
+                    if (!hitCap && !actual.ContainsKey(full))
+                    {
+                        _liveAdded.TryRemove(full, out _);
+                        _liveDeleted[full] = 1;
+                        deltaCount++;
+                    }
                 }
             }
 
@@ -692,9 +713,51 @@ public sealed class DiskFileIndexService : IDisposable
                 return false;
             }
 
+            // Pre-compute which deduplicated DirIds can possibly be affected so untouched entries allocate zero strings
+            var affectedDirIds = new bool[cur.Dirs.Length];
+            var deletedDirIds = new bool[cur.Dirs.Length];
+            foreach (string delPath in deleted)
+            {
+                string parent = Path.GetDirectoryName(delPath) ?? "";
+                if (dirMap.TryGetValue(parent, out int pid)) affectedDirIds[pid] = true;
+            }
+            foreach (string addPath in added.Keys)
+            {
+                string parent = Path.GetDirectoryName(addPath) ?? "";
+                if (dirMap.TryGetValue(parent, out int pid)) affectedDirIds[pid] = true;
+            }
+            if (deletedPrefixes.Length > 0)
+            {
+                for (int dIdx = 0; dIdx < cur.Dirs.Length; dIdx++)
+                {
+                    string d = cur.Dirs[dIdx];
+                    string dWithSlash = d + Path.DirectorySeparatorChar;
+                    for (int p = 0; p < deletedPrefixes.Length; p++)
+                    {
+                        if (dWithSlash.StartsWith(deletedPrefixes[p], StringComparison.OrdinalIgnoreCase))
+                        {
+                            deletedDirIds[dIdx] = true;
+                            affectedDirIds[dIdx] = true;
+                            break;
+                        }
+                        if (deletedPrefixes[p].StartsWith(dWithSlash, StringComparison.OrdinalIgnoreCase))
+                        {
+                            affectedDirIds[dIdx] = true;
+                        }
+                    }
+                }
+            }
+
             var nextEntries = new List<CompactEntry>(cur.Entries.Length + added.Count);
             foreach (ref readonly var e in cur.Entries.AsSpan())
             {
+                if ((uint)e.DirId < (uint)deletedDirIds.Length && deletedDirIds[e.DirId]) continue;
+                if ((uint)e.DirId >= (uint)affectedDirIds.Length || !affectedDirIds[e.DirId])
+                {
+                    nextEntries.Add(e);
+                    continue;
+                }
+
                 string full = cur.GetFullPath(in e);
                 if (deleted.Contains(full) || (deletedPrefixes.Length > 0 && IsUnderDeletedPrefix(full))) continue;
                 if (added.Remove(full, out var rep))

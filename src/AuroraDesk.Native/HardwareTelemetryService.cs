@@ -38,6 +38,8 @@ public sealed class HardwareTelemetryService : IDisposable
     private IntPtr _nvmlHandle;
     private IntPtr _nvmlDevice;
     private bool _nvmlInitialized;
+    private bool _initAttempted;
+    private readonly object _sync = new();
     private string? _gpuName;
     private NvmlShutdownDelegate? _nvmlShutdown;
     private NvmlDeviceGetTemperatureDelegate? _nvmlGetTemp;
@@ -46,78 +48,96 @@ public sealed class HardwareTelemetryService : IDisposable
 
     public HardwareTelemetryService()
     {
-        TryInitNvml();
-        ResetBaselines();
+        // Defer NVML driver initialization and NIC enumeration to the first background Sample()
+        // so creating TelemetryHudWindow never blocks the WPF UI startup thread.
     }
 
-    public void ResetBaselines()
+    private void EnsureInitializedLocked()
     {
+        if (_initAttempted) return;
+        _initAttempted = true;
+        TryInitNvml();
         SampleNetworkTotals(out _prevNetDown, out _prevNetUp);
         _prevNetTickMs = Environment.TickCount64;
         ReadCpuPercent(); // prime delta
     }
 
+    public void ResetBaselines()
+    {
+        lock (_sync)
+        {
+            if (!_initAttempted) return;
+            SampleNetworkTotals(out _prevNetDown, out _prevNetUp);
+            _prevNetTickMs = Environment.TickCount64;
+            ReadCpuPercent(); // prime delta
+        }
+    }
+
     public HardwareTelemetrySnapshot Sample()
     {
-        int cpu = ReadCpuPercent();
-
-        var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
-        GlobalMemoryStatusEx(ref mem);
-        double memTotalGb = mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
-        double memUsedGb = (mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0);
-
-        long now = Environment.TickCount64;
-        SampleNetworkTotals(out long curDown, out long curUp);
-        double elapsedSec = Math.Max(0.2, (now - _prevNetTickMs) / 1000.0);
-        double downSpeed = curDown >= _prevNetDown ? (curDown - _prevNetDown) / elapsedSec : 0;
-        double upSpeed = curUp >= _prevNetUp ? (curUp - _prevNetUp) / elapsedSec : 0;
-        _prevNetDown = curDown;
-        _prevNetUp = curUp;
-        _prevNetTickMs = now;
-
-        int? gpuPct = null;
-        int? gpuTemp = null;
-        double? gpuMemUsed = null;
-        double? gpuMemTotal = null;
-        if (_nvmlInitialized && _nvmlDevice != IntPtr.Zero)
+        lock (_sync)
         {
-            if (_nvmlGetTemp != null && _nvmlGetTemp(_nvmlDevice, 0 /* NVML_TEMPERATURE_GPU */, out uint t) == 0)
-                gpuTemp = (int)t;
-            if (_nvmlGetUtil != null && _nvmlGetUtil(_nvmlDevice, out var util) == 0)
-                gpuPct = (int)Math.Clamp(util.Gpu, 0u, 100u);
-            if (_nvmlGetMem != null && _nvmlGetMem(_nvmlDevice, out var vram) == 0 && vram.Total > 0)
+            EnsureInitializedLocked();
+            int cpu = ReadCpuPercent();
+
+            var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            GlobalMemoryStatusEx(ref mem);
+            double memTotalGb = mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
+            double memUsedGb = (mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0);
+
+            long now = Environment.TickCount64;
+            SampleNetworkTotals(out long curDown, out long curUp);
+            double elapsedSec = Math.Max(0.2, (now - _prevNetTickMs) / 1000.0);
+            double downSpeed = curDown >= _prevNetDown ? (curDown - _prevNetDown) / elapsedSec : 0;
+            double upSpeed = curUp >= _prevNetUp ? (curUp - _prevNetUp) / elapsedSec : 0;
+            _prevNetDown = curDown;
+            _prevNetUp = curUp;
+            _prevNetTickMs = now;
+
+            int? gpuPct = null;
+            int? gpuTemp = null;
+            double? gpuMemUsed = null;
+            double? gpuMemTotal = null;
+            if (_nvmlInitialized && _nvmlDevice != IntPtr.Zero)
             {
-                gpuMemUsed = vram.Used / (1024.0 * 1024.0 * 1024.0);
-                gpuMemTotal = vram.Total / (1024.0 * 1024.0 * 1024.0);
+                if (_nvmlGetTemp != null && _nvmlGetTemp(_nvmlDevice, 0 /* NVML_TEMPERATURE_GPU */, out uint t) == 0)
+                    gpuTemp = (int)t;
+                if (_nvmlGetUtil != null && _nvmlGetUtil(_nvmlDevice, out var util) == 0)
+                    gpuPct = (int)Math.Clamp(util.Gpu, 0u, 100u);
+                if (_nvmlGetMem != null && _nvmlGetMem(_nvmlDevice, out var vram) == 0 && vram.Total > 0)
+                {
+                    gpuMemUsed = vram.Used / (1024.0 * 1024.0 * 1024.0);
+                    gpuMemTotal = vram.Total / (1024.0 * 1024.0 * 1024.0);
+                }
             }
+
+            int? cpuTemp = TryReadHwInfoCpuTemp();
+
+            long freeGb = 0, totalGb = 0;
+            try
+            {
+                var sysDrive = new DriveInfo(Environment.GetEnvironmentVariable("SystemDrive") ?? "C:");
+                freeGb = sysDrive.AvailableFreeSpace / (1024L * 1024 * 1024);
+                totalGb = sysDrive.TotalSize / (1024L * 1024 * 1024);
+            }
+            catch { }
+
+            return new HardwareTelemetrySnapshot(
+                cpu,
+                (int)mem.dwMemoryLoad,
+                memUsedGb,
+                memTotalGb,
+                gpuPct,
+                gpuTemp,
+                gpuMemUsed,
+                gpuMemTotal,
+                _gpuName,
+                cpuTemp,
+                downSpeed,
+                upSpeed,
+                freeGb,
+                totalGb);
         }
-
-        int? cpuTemp = TryReadHwInfoCpuTemp();
-
-        long freeGb = 0, totalGb = 0;
-        try
-        {
-            var sysDrive = new DriveInfo(Environment.GetEnvironmentVariable("SystemDrive") ?? "C:");
-            freeGb = sysDrive.AvailableFreeSpace / (1024L * 1024 * 1024);
-            totalGb = sysDrive.TotalSize / (1024L * 1024 * 1024);
-        }
-        catch { }
-
-        return new HardwareTelemetrySnapshot(
-            cpu,
-            (int)mem.dwMemoryLoad,
-            memUsedGb,
-            memTotalGb,
-            gpuPct,
-            gpuTemp,
-            gpuMemUsed,
-            gpuMemTotal,
-            _gpuName,
-            cpuTemp,
-            downSpeed,
-            upSpeed,
-            freeGb,
-            totalGb);
     }
 
     public static string FormatSpeed(double bytesPerSec)
@@ -247,15 +267,19 @@ public sealed class HardwareTelemetryService : IDisposable
 
     public void Dispose()
     {
-        if (_nvmlInitialized)
+        lock (_sync)
         {
-            try { _nvmlShutdown?.Invoke(); } catch { }
-            _nvmlInitialized = false;
-        }
-        if (_nvmlHandle != IntPtr.Zero)
-        {
-            try { NativeLibrary.Free(_nvmlHandle); } catch { }
-            _nvmlHandle = IntPtr.Zero;
+            if (_nvmlInitialized)
+            {
+                try { _nvmlShutdown?.Invoke(); } catch { }
+                _nvmlInitialized = false;
+            }
+            if (_nvmlHandle != IntPtr.Zero)
+            {
+                try { NativeLibrary.Free(_nvmlHandle); } catch { }
+                _nvmlHandle = IntPtr.Zero;
+            }
+            _nvmlDevice = IntPtr.Zero;
         }
     }
 

@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -20,6 +22,8 @@ public partial class TelemetryHudWindow : Window
     private readonly DispatcherTimer _timer;
     private Action? _onConfigChanged;
     private SolidColorBrush _normalBarBrush = CreateFrozen(Color.FromRgb(56, 189, 248));
+    private int _sampling;
+    private volatile bool _closed;
 
     private static SolidColorBrush CreateFrozen(Color c)
     {
@@ -62,6 +66,7 @@ public partial class TelemetryHudWindow : Window
 
         Closed += (_, _) =>
         {
+            _closed = true;
             if (_onConfigChanged != null) _controller.ConfigChanged -= _onConfigChanged;
             _timer.Stop();
             _telemetry.Dispose();
@@ -70,14 +75,37 @@ public partial class TelemetryHudWindow : Window
 
     public void NotifySystemResumed()
     {
-        _telemetry.ResetBaselines();
+        _ = Task.Run(() => _telemetry.ResetBaselines());
         if (IsVisible) UpdateMetrics();
     }
 
     private void UpdateMetrics()
     {
-        if (FullscreenDetector.IsFullscreenOrAway()) return;
-        var snap = _telemetry.Sample();
+        if (_closed || FullscreenDetector.IsFullscreenOrAway()) return;
+        if (Interlocked.CompareExchange(ref _sampling, 1, 0) != 0) return;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (_closed) return;
+                var snap = _telemetry.Sample();
+                if (_closed) return;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!_closed) RenderSnapshot(snap);
+                }));
+            }
+            catch { }
+            finally
+            {
+                Volatile.Write(ref _sampling, 0);
+            }
+        });
+    }
+
+    private void RenderSnapshot(HardwareTelemetrySnapshot snap)
+    {
 
         CpuValueText.Text = $"{snap.CpuPercent}%";
         CpuTempText.Text = snap.CpuTempC.HasValue ? $"{snap.CpuTempC.Value}°C" : "";
